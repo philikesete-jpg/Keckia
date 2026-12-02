@@ -32,6 +32,7 @@ import {
 import { Avatar } from '../ui/Kit';
 import { TouristProfileModal } from './TouristProfileModal';
 import { WebsiteEnquiriesPanel } from './WebsiteEnquiriesPanel';
+import { TourOperationsTracker } from './TourOperationsTracker';
 import { AddTouristModal } from './AddTouristModal';
 import { OmnichannelClientImportModal } from '../common/OmnichannelClientImportModal';
 import { OmnichannelExtractedClient } from '../../lib/omnichannelClientImport';
@@ -201,6 +202,10 @@ export const TouristDirectoryView: React.FC<TouristDirectoryViewProps> = ({
           </button>
         </div>
       </div>
+
+      {onUpdateEnquiry && (
+        <TourOperationsTracker enquiries={enquiries} onUpdate={onUpdateEnquiry} />
+      )}
 
       {/* CRM Sales Pipeline & Leads */}
       {onUpdateEnquiry && (

@@ -1,0 +1,257 @@
+import { useState, type FormEvent } from 'react';
+import type { WebsiteEnquiry } from '../../types';
+import { BRAND } from '../../../shared/brand';
+import { isAdmin } from '../../../shared/roles';
+import { useWorkspace } from '../../lib/workspace';
+
+type Service = 'hotel' | 'guide' | 'driver' | 'vehicle' | 'island' | 'permit' | 'transfer';
+type Readiness = 'Pending' | 'Requested' | 'Confirmed' | 'Not needed';
+type ServiceEntry = { state: Readiness; detail: string };
+type Checklist = {
+  acceptance: string;
+  paymentEvidence: string;
+  services: Partial<Record<Service, ServiceEntry>>;
+};
+type TrackedEnquiry = WebsiteEnquiry & { tourChecklist?: Checklist };
+type Draft = { owner: string; followUp: string; arrival: string; departure: string; checklist: Checklist };
+
+const services: { key: Service; label: string; instruction: string }[] = [
+  { key: 'hotel', label: 'Hotel rooms', instruction: 'Please confirm the hotel, room count and categories, check-in and check-out, nightly rate, meals, cancellation terms and reservation reference.' },
+  { key: 'guide', label: 'Guide', instruction: 'Please confirm guide availability, language, itinerary, meeting times, phone number and backup coverage.' },
+  { key: 'driver', label: 'Driver', instruction: 'Please confirm driver availability, pickup roster, route, contact number and backup arrangements.' },
+  { key: 'vehicle', label: 'Vehicle', instruction: 'Please confirm vehicle registration, seating and luggage capacity, dates, fuel arrangements and backup vehicle.' },
+  { key: 'island', label: 'Island / boat', instruction: 'Please confirm the island route, operator and boat, departure and return times, capacity, permits, emergency contact, weather contingency and rates.' },
+  { key: 'permit', label: 'Travel permit', instruction: 'Please review the proposed route and travel dates and advise what authorization is required. Traveler and vehicle documents will be supplied through the designated secure channel.' },
+  { key: 'transfer', label: 'Airport transfer', instruction: 'Please confirm flight number, local date and time, airport meeting point, passenger and baggage counts, hotel, driver and vehicle.' },
+];
+const stages = ['Inquiry', 'Quote sent', 'Accepted · verify payment', 'Secured', 'Closed'] as const;
+type Stage = typeof stages[number];
+const stageColors: Record<Stage, string> = {
+  Inquiry: '#64748b',
+  'Quote sent': '#4f46e5',
+  'Accepted · verify payment': '#a16207',
+  Secured: '#047857',
+  Closed: '#94a3b8',
+};
+const inputClass = 'mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm';
+const buttonClass = 'rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold';
+const emptyService: ServiceEntry = { state: 'Pending', detail: '' };
+
+function salesStage(lead: TrackedEnquiry): Stage {
+  const stage = lead.stage || lead.crmStage;
+  const ops = lead.operationalBookingStatus;
+  if (lead.status === 'Closed' || ops === 'Cancelled' || ops === 'Completed' || stage === 'Completed') return 'Closed';
+  const accepted = Boolean(lead.tourChecklist?.acceptance?.trim());
+  if (accepted && lead.tourChecklist?.paymentEvidence?.trim() && lead.paymentStatus !== 'Refunded') return 'Secured';
+  if (accepted || stage === 'Booked' || lead.status === 'Converted') return 'Accepted · verify payment';
+  return stage === 'Quotation Sent' || stage === 'Negotiation' || lead.status === 'Quoted' ? 'Quote sent' : 'Inquiry';
+}
+
+function arrival(lead: WebsiteEnquiry) {
+  return lead.expectedTravelDate || lead.preferredDate || '';
+}
+
+function editDraft(lead: TrackedEnquiry): Draft {
+  return {
+    owner: lead.assignedAgent || lead.assignedTo || '',
+    followUp: lead.nextFollowUpDate || '',
+    arrival: arrival(lead).slice(0, 10),
+    departure: (lead.expectedReturnDate || '').slice(0, 10),
+    checklist: lead.tourChecklist || { acceptance: '', paymentEvidence: '', services: {} },
+  };
+}
+
+export function TourOperationsTracker({ enquiries, onUpdate }: {
+  enquiries: TrackedEnquiry[];
+  onUpdate: (lead: TrackedEnquiry) => void;
+}) {
+  const { user, status: storageStatus, lastError } = useWorkspace();
+  const canEdit = isAdmin(user.role);
+  const [search, setSearch] = useState('');
+  const [monthFilter, setMonthFilter] = useState('');
+  const [stageFilter, setStageFilter] = useState<Stage | ''>('');
+  const [selectedId, setSelectedId] = useState('');
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [letterType, setLetterType] = useState<Service>('hotel');
+  const [letter, setLetter] = useState('');
+  const [message, setMessage] = useState('');
+  const leads = enquiries.map(lead => ({
+    lead,
+    stage: salesStage(lead),
+    month: /^\d{4}-\d{2}/.test(arrival(lead)) ? arrival(lead).slice(0, 7) : 'Dates open',
+  }));
+  const months = [...new Set(leads.map(row => row.month))].sort();
+  const monthCounts = months.map(month => {
+    const entries = leads.filter(row => row.month === month);
+    return { month, total: entries.length, counts: stages.map(stage => entries.filter(row => row.stage === stage).length) };
+  });
+  const maxCount = Math.max(1, ...monthCounts.map(row => row.total));
+  const needle = search.trim().toLowerCase();
+  const visible = leads.filter(({ lead, stage, month }) =>
+    (!monthFilter || month === monthFilter) && (!stageFilter || stage === stageFilter) &&
+    (!needle || [lead.fullName, lead.email, lead.id].some(value => value?.toLowerCase().includes(needle)))
+  );
+  const selected = enquiries.find(lead => lead.id === selectedId);
+
+  function select(lead: TrackedEnquiry) {
+    setSelectedId(lead.id);
+    setDraft(editDraft(lead));
+    setLetter('');
+    setMessage('');
+  }
+
+  function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!canEdit || !selected || !draft) return;
+    if (draft.arrival && draft.departure && draft.departure < draft.arrival) {
+      setMessage('Departure must be on or after arrival.');
+      return;
+    }
+    const unverified = services.find(({ key }) => {
+      const entry = draft.checklist.services[key];
+      return entry?.state === 'Confirmed' && !entry.detail.trim();
+    });
+    if (unverified) {
+      setMessage(unverified.label + ' needs an assignment or confirmation reference.');
+      return;
+    }
+    onUpdate({
+      ...selected,
+      assignedAgent: draft.owner.trim(),
+      nextFollowUpDate: draft.followUp || undefined,
+      expectedTravelDate: draft.arrival || undefined,
+      expectedReturnDate: draft.departure || undefined,
+      tourChecklist: draft.checklist,
+    });
+    setMessage('Changes submitted.');
+  }
+
+  function prepareLetter() {
+    if (!draft || !selected) return;
+    const service = services.find(item => item.key === letterType);
+    if (!service) return;
+    setLetter([
+      service.label + ' request | ' + selected.fullName,
+      '',
+      'Dear [recipient],',
+      '',
+      'We are preparing arrangements for ' + selected.fullName +
+        (selected.partySize ? ' (' + selected.partySize + ' travelers).' : '.'),
+      'Tour dates: ' + (draft.arrival || '[arrival date]') + ' to ' + (draft.departure || '[departure date]'),
+      'Requested arrangements: ' + (draft.checklist.services[service.key]?.detail.trim() || '[enter the specific dates, duties and requested arrangements]'),
+      '',
+      service.instruction,
+      '',
+      'Kind regards,',
+      BRAND.name + ' | Tour Operations',
+      BRAND.email,
+    ].join('\n'));
+  }
+
+  return (
+    <details className="rounded-2xl border border-slate-200 bg-white p-5 text-slate-900">
+      <summary className="cursor-pointer text-base font-bold">Booking progress and operations</summary>
+      <div className="mt-4 space-y-4">
+        <p className="text-sm text-slate-600">Sales progress for CRM inquiries, with separate supplier and assignment checks.</p>
+        {monthCounts.length > 0 && (
+          <div className="space-y-2" aria-label="CRM pipeline by arrival month">
+            {monthCounts.map(({ month, total, counts }) => (
+              <div key={month} className="grid grid-cols-[6.5rem_1fr_2rem] items-center gap-2 text-xs">
+                <button type="button" className="text-left font-medium hover:underline" onClick={() => { setMonthFilter(month); setStageFilter(''); }}>{month}</button>
+                <div className="flex h-5 overflow-hidden rounded bg-slate-100">
+                  {counts.map((count, index) => count > 0 && (
+                    <button key={stages[index]} type="button"
+                      title={stages[index] + ' · ' + count}
+                      aria-label={month + ' ' + stages[index] + ' ' + count}
+                      style={{ width: (count / maxCount * 100) + '%', backgroundColor: stageColors[stages[index]] }}
+                      onClick={() => { setMonthFilter(month); setStageFilter(stages[index]); }}
+                    />
+                  ))}
+                </div>
+                <span>{total}</span>
+              </div>
+            ))}
+            <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
+              {stages.map(stage => <span key={stage} className="flex items-center gap-1.5">
+                <span className="h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: stageColors[stage] }} />
+                {stage}
+              </span>)}
+            </div>
+          </div>
+        )}
+        <div className="grid gap-2 sm:grid-cols-3">
+          <label className="text-sm">Find a client<input className={inputClass} value={search} onChange={event => setSearch(event.target.value)} /></label>
+          <label className="text-sm">Arrival month<select className={inputClass} value={monthFilter} onChange={event => setMonthFilter(event.target.value)}>
+            <option value="">All months</option>{months.map(month => <option key={month}>{month}</option>)}
+          </select></label>
+          <label className="text-sm">Sales stage<select className={inputClass} value={stageFilter} onChange={event => setStageFilter(event.target.value as Stage | '')}>
+            <option value="">All stages</option>{stages.map(stage => <option key={stage}>{stage}</option>)}
+          </select></label>
+        </div>
+        <div className="max-h-60 overflow-auto rounded-lg border border-slate-200">
+          <table className="w-full text-left text-sm">
+            <thead className="sticky top-0 bg-slate-100"><tr><th className="p-2">Client</th><th className="p-2">Arrival</th><th className="p-2">Stage</th><th className="p-2">Next follow-up</th></tr></thead>
+            <tbody>{visible.map(({ lead, stage }) => (
+              <tr key={lead.id} className="border-t border-slate-100">
+                <td className="p-2"><button type="button" className="font-semibold text-indigo-700 hover:underline" onClick={() => select(lead)}>{lead.fullName}</button></td>
+                <td className="p-2">{arrival(lead) || 'Open'}</td><td className="p-2">{stage}</td>
+                <td className="p-2">{lead.nextFollowUpDate || 'Open'}</td>
+              </tr>
+            ))}</tbody>
+          </table>
+          {!visible.length && <p className="p-3 text-sm text-slate-600">No matching CRM inquiries.</p>}
+        </div>
+        {selected && draft && (
+          <div className="space-y-3 rounded-lg border border-slate-200 p-3">
+            <h3 className="font-bold">{selected.fullName}</h3>
+            <form onSubmit={save}>
+              <fieldset disabled={!canEdit || storageStatus === 'saving'} className="space-y-3">
+                <div className="grid gap-2 sm:grid-cols-4">
+                  {([{ key: 'owner', label: 'Follow-up owner', type: 'text' }, { key: 'followUp', label: 'Next follow-up', type: 'date' },
+                     { key: 'arrival', label: 'Arrival', type: 'date' }, { key: 'departure', label: 'Departure', type: 'date' }] as const).map(({ key, label, type }) => (
+                    <label className="text-sm" key={key}>{label}<input className={inputClass} type={type} value={draft[key]}
+                      onChange={event => setDraft({ ...draft, [key]: event.target.value })} /></label>
+                  ))}
+                </div>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <label className="text-sm">Written acceptance reference<input className={inputClass} value={draft.checklist.acceptance}
+                    onChange={event => setDraft({ ...draft, checklist: { ...draft.checklist, acceptance: event.target.value } })} /></label>
+                  <label className="text-sm">Verified payment or approved exception<input className={inputClass} value={draft.checklist.paymentEvidence}
+                    onChange={event => setDraft({ ...draft, checklist: { ...draft.checklist, paymentEvidence: event.target.value } })} /></label>
+                </div>
+                {services.map(({ key, label }) => {
+                  const entry = draft.checklist.services[key] || emptyService;
+                  function updateService(patch: Partial<ServiceEntry>) {
+                    setDraft(current => current && {
+                      ...current,
+                      checklist: { ...current.checklist, services: { ...current.checklist.services, [key]: { ...entry, ...patch } } },
+                    });
+                  }
+                  return <div key={key} className="grid gap-2 sm:grid-cols-[12rem_1fr]">
+                    <label className="text-sm">{label}
+                      <select className={inputClass} value={entry.state} onChange={event => updateService({ state: event.target.value as Readiness })}>
+                        {(['Pending', 'Requested', 'Confirmed', 'Not needed'] as const).map(value => <option key={value}>{value}</option>)}
+                      </select>
+                    </label>
+                    <label className="text-sm">{label} details or reference<input className={inputClass} value={entry.detail} onChange={event => updateService({ detail: event.target.value })} /></label>
+                  </div>;
+                })}
+                {canEdit && <button type="submit" className={buttonClass}>{storageStatus === 'saving' ? 'Saving…' : 'Save progress'}</button>}
+              </fieldset>
+              <p role="status" className="mt-2 text-sm">{storageStatus === 'error' ? lastError || 'Unable to save.' : message}</p>
+            </form>
+            <div className="border-t border-slate-200 pt-3">
+              <div className="flex flex-wrap items-end gap-2">
+                <label className="text-sm">Supplier or assignment letter<select className={inputClass} value={letterType} onChange={event => { setLetterType(event.target.value as Service); setLetter(''); }}>
+                  {services.map(service => <option key={service.key} value={service.key}>{service.label}</option>)}
+                </select></label>
+                <button type="button" className={buttonClass} onClick={prepareLetter}>Prepare draft</button>
+              </div>
+              {letter && <label className="mt-2 block text-sm">Review and copy the draft<textarea className={inputClass} rows={10} value={letter} onChange={event => setLetter(event.target.value)} /></label>}
+            </div>
+          </div>
+        )}
+      </div>
+    </details>
+  );
+}

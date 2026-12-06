@@ -58,6 +58,8 @@ import { StaffManagementView } from './components/hr/StaffManagementView';
 import { TourCalendarView } from './components/tours/TourCalendarView';
 import { TouristDirectoryView } from './components/tourists/TouristDirectoryView';
 import { VisaPermitGeneratorView } from './components/documents/VisaPermitGeneratorView';
+import { AirClubView } from './components/tickets/AirClubView';
+import { canManageAirClub, canUseAirClub } from '../shared/airClub';
 import { TicketManagementView } from './components/tickets/TicketManagementView';
 import { TripPreparationDesk } from './components/packages/TripPreparationDesk';
 import { canPrepareTrip } from '../shared/tripPreparation';
@@ -151,6 +153,7 @@ export default function App() {
   const [touristActivities, setTouristActivities] = useCollection<TouristActivity>('touristActivities');
   const [tourBookings, setTourBookings] = useCollection<TourBooking>('tourBookings');
   const [expeditions, setExpeditions] = useCollection<TouristExpedition>('expeditions');
+  const [showAirClub, setShowAirClub] = useState(false);
   const [persistedClients, setPersistedClients] = useCollection<TicketingClient>('ticketingClients');
 
   // Daily Review & Calendar Feed collections (authoritative in Cloud SQL)
@@ -2358,7 +2361,18 @@ export default function App() {
             />
           )}
 
-          {effectiveTab === 'tickets' && (
+          {effectiveTab === 'tickets' && canUseAirClub(role) && (
+            <div className="mb-4 flex gap-2">
+              <button type="button" aria-pressed={!showAirClub} className="rounded-lg border px-4 py-2 aria-pressed:bg-slate-900 aria-pressed:text-white" onClick={() => setShowAirClub(false)}>Ticket desk</button>
+              <button type="button" aria-pressed={showAirClub} className="rounded-lg border px-4 py-2 aria-pressed:bg-slate-900 aria-pressed:text-white" onClick={() => setShowAirClub(true)}>Air Travel Club</button>
+            </div>
+          )}
+
+          {effectiveTab === 'tickets' && showAirClub && canUseAirClub(role) && (
+            <AirClubView tickets={tickets} admin={canManageAirClub(role)} />
+          )}
+
+          {effectiveTab === 'tickets' && (!showAirClub || !canUseAirClub(role)) && (
             <TicketManagementView
               tickets={tickets}
               tourists={allTouristsAndClients}

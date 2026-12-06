@@ -1,3 +1,4 @@
+import { ERN_PER_EUR, ERN_PER_USD } from "../../../shared/brand";
 import React, { useState, useRef } from 'react';
 import {
   DollarSign,
@@ -126,7 +127,6 @@ export const FinanceManagementView: React.FC<FinanceManagementViewProps> = ({
   const [txnClearingDate, setTxnClearingDate] = useState(new Date().toISOString().split('T')[0]);
   const [txnCurrency, setTxnCurrency] = useState<CurrencyCode>('USD');
   const [txnNativeAmount, setTxnNativeAmount] = useState<number>(500);
-  const [txnExchangeRate, setTxnExchangeRate] = useState<number>(15.0);
 
   // Payer / Payee
   const [txnPayerPayee, setTxnPayerPayee] = useState('');
@@ -171,17 +171,8 @@ export const FinanceManagementView: React.FC<FinanceManagementViewProps> = ({
     }
   }, [activeCurrencyRule, txnCurrency]);
 
-  const txnAmountUSD = React.useMemo(() => {
-    if (txnCurrency === 'ERN') {
-      return Number((txnNativeAmount / (txnExchangeRate || 15)).toFixed(2));
-    }
-    return toUSD(txnNativeAmount, txnCurrency);
-  }, [txnNativeAmount, txnCurrency, txnExchangeRate]);
-
-  const txnAmountERN = React.useMemo(() => {
-    if (txnCurrency === 'ERN') return Number(txnNativeAmount.toFixed(2));
-    return Number((txnAmountUSD * (txnExchangeRate || 15)).toFixed(2));
-  }, [txnNativeAmount, txnCurrency, txnAmountUSD, txnExchangeRate]);
+  const txnAmountUSD = toUSD(txnNativeAmount, txnCurrency);
+  const txnAmountERN = toERN(txnNativeAmount, txnCurrency);
 
   // Receipt File Attachment State
   const [receiptAttachmentName, setReceiptAttachmentName] = useState<string>('');
@@ -502,7 +493,7 @@ export const FinanceManagementView: React.FC<FinanceManagementViewProps> = ({
       amountNFA: Number(txnAmountERN),
       currency: txnCurrency,
       originalAmount: Number(txnNativeAmount),
-      exchangeRate: txnExchangeRate,
+      exchangeRate: ERN_PER_USD,
       payerOrPayee: txnPayerPayee.trim() || 'General Operations Cash Desk',
       payerPayeeType: txnPayerPayeeType,
       payerPayeeContact: txnPayerPayeeContact.trim() || undefined,
@@ -1485,14 +1476,8 @@ export const FinanceManagementView: React.FC<FinanceManagementViewProps> = ({
                   </div>
 
                   <div>
-                    <label className="block font-semibold text-slate-700 mb-1">Exchange Rate (ERN/USD)</label>
-                    <input
-                      type="number"
-                      step="0.1"
-                      value={txnExchangeRate}
-                      onChange={(e) => setTxnExchangeRate(Number(e.target.value))}
-                      className="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-slate-900 font-mono"
-                    />
+                    <p className="block font-semibold text-slate-700 mb-1">Exchange rates</p>
+                    <p className="px-3 py-2 rounded-xl bg-slate-100 font-mono">1 USD = {ERN_PER_USD} ERN · 1 EUR = {ERN_PER_EUR} ERN</p>
                   </div>
 
                   <div>

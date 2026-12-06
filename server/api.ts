@@ -181,14 +181,41 @@ export function extractToken(req: ApiRequest): string | null {
   return null;
 }
 
+interface CachedSession {
+  user: SessionUser;
+  expiresAt: number;
+}
+const sessionCache = new Map<string, CachedSession>();
+const SESSION_CACHE_TTL_MS = 20_000;
+
+export function invalidateSessionCache(token?: string) {
+  if (token) {
+    sessionCache.delete(sessionDigest(token));
+  } else {
+    sessionCache.clear();
+  }
+}
+
 async function sessionUser(req: ApiRequest): Promise<SessionUser | null> {
   const token = extractToken(req);
   if (!token || token === "signed_out") return null;
+  const digest = sessionDigest(token);
+  const now = Date.now();
+  const cached = sessionCache.get(digest);
+  if (cached && cached.expiresAt > now) {
+    return cached.user;
+  }
+
   const db = await getDb();
   const [row] = await db.select().from(sessions).innerJoin(users, eq(sessions.userId, users.id))
-    .where(eq(sessions.token, sessionDigest(token))).limit(1);
-  if (!row || row.users.active !== 1 || new Date(row.sessions.expiresAt).getTime() <= Date.now()) return null;
-  return publicUser(row.users);
+    .where(eq(sessions.token, digest)).limit(1);
+  if (!row || row.users.active !== 1 || new Date(row.sessions.expiresAt).getTime() <= now) {
+    sessionCache.delete(digest);
+    return null;
+  }
+  const user = publicUser(row.users);
+  sessionCache.set(digest, { user, expiresAt: now + SESSION_CACHE_TTL_MS });
+  return user;
 }
 
 /* ------------------------------------------------------------------ *
@@ -293,21 +320,35 @@ function describe(collection: string, data: any): string {
   return `${collection}: ${String(label).slice(0, 120)}`;
 }
 
-async function readCollection(user: SessionUser, collection: string) {
+export async function readCollections(user: SessionUser, collectionsToRead: string[]): Promise<Record<string, any[]>> {
   const adminOnlyCollections = ["feedConversations", "feedDrafts", "feedSources", "dailyFeeds"];
-  if (!isAdmin(user.role) && adminOnlyCollections.includes(collection)) {
-    return [];
+  const isUserAdmin = isAdmin(user.role);
+
+  const result: Record<string, any[]> = {};
+  for (const c of collectionsToRead) {
+    result[c] = [];
   }
 
-  const db = await getDb();
-  const rows: StoredRecord[] = restrictToOwn(user.role, collection)
-    ? await db
-        .select()
-        .from(records)
-        .where(and(eq(records.collection, collection), eq(records.createdBy, user.username)))
-    : await db.select().from(records).where(eq(records.collection, collection));
+  const allowed = collectionsToRead.filter((c) => isUserAdmin || !adminOnlyCollections.includes(c));
+  if (allowed.length === 0) return result;
 
-  const isUserAdmin = isAdmin(user.role);
+  const db = await getDb();
+  const ownedCols = allowed.filter((c) => restrictToOwn(user.role, c));
+
+  let rows: StoredRecord[];
+  if (ownedCols.length === 0) {
+    rows = await db.select().from(records).where(inArray(records.collection, allowed));
+  } else {
+    const publicCols = allowed.filter((c) => !restrictToOwn(user.role, c));
+    const conditions = [];
+    if (publicCols.length > 0) {
+      conditions.push(inArray(records.collection, publicCols));
+    }
+    conditions.push(
+      and(inArray(records.collection, ownedCols), eq(records.createdBy, user.username))
+    );
+    rows = await db.select().from(records).where(or(...conditions));
+  }
 
   const isSampleRecord = (id: string) => {
     return (
@@ -321,10 +362,17 @@ async function readCollection(user: SessionUser, collection: string) {
     );
   };
 
-  return rows
-    .filter((r) => !isSampleRecord(r.id))
-    .sort((a, b) => new Date(b.createdAt ?? 0).getTime() - new Date(a.createdAt ?? 0).getTime())
-    .map((r) => {
+  const grouped: Record<string, StoredRecord[]> = {};
+  for (const r of rows) {
+    if (isSampleRecord(r.id)) continue;
+    if (!grouped[r.collection]) grouped[r.collection] = [];
+    grouped[r.collection].push(r);
+  }
+
+  for (const col of allowed) {
+    const colRows = grouped[col] || [];
+    colRows.sort((a, b) => new Date(b.createdAt ?? 0).getTime() - new Date(a.createdAt ?? 0).getTime());
+    result[col] = colRows.map((r) => {
       const item: Record<string, any> = {
         ...(r.data as object),
         id: r.id,
@@ -343,13 +391,21 @@ async function readCollection(user: SessionUser, collection: string) {
             contact: { ...item.onboardingData.contact, personalEmail: "" },
           };
         }
-        if (collection === "feedEvents" || collection === "feedTasks") {
+        if (col === "feedEvents" || col === "feedTasks") {
           delete item.sourceUrl;
           delete item.sourceMessageId;
         }
       }
       return item;
     });
+  }
+
+  return result;
+}
+
+async function readCollection(user: SessionUser, collection: string) {
+  const result = await readCollections(user, [collection]);
+  return result[collection] || [];
 }
 
 /**
@@ -3617,6 +3673,7 @@ async function route(req: ApiRequest): Promise<ApiResponse> {
     if (action === "logout" && req.method === "POST") {
       const token = extractToken(req);
       if (token && token !== "signed_out") {
+        invalidateSessionCache(token);
         const db = await getDb();
         await db.delete(sessions).where(eq(sessions.token, sessionDigest(token)));
       }
@@ -3654,6 +3711,7 @@ async function route(req: ApiRequest): Promise<ApiResponse> {
         .where(eq(users.id, targetUser.id));
 
       await db.delete(sessions).where(eq(sessions.userId, targetUser.id));
+      invalidateSessionCache();
 
       await audit({
         actor: caller.username,
@@ -3692,6 +3750,7 @@ async function route(req: ApiRequest): Promise<ApiResponse> {
       if (!changed.length) return fail(409, "The account has changed. Sign in again.");
       const currentSession = sessionDigest(extractToken(req)!);
       await db.delete(sessions).where(and(eq(sessions.userId, user.id), sql`${sessions.token} <> ${currentSession}`));
+      invalidateSessionCache();
       await audit({
         actor: user.username, actorRole: user.role, action: "password_change",
         summary: `${user.fullName} changed their password.`, severity: "warning",
@@ -4295,12 +4354,10 @@ Return JSON:
   /* ---------------- bootstrap: one round trip for the whole workspace ---------------- */
   if (head === "bootstrap" && req.method === "GET") {
     const readable = COLLECTIONS.filter((c) => canReadCollection(user.role, c));
-    const entries = await Promise.all(
-      readable.map(async (c) => [c, await readCollection(user, c)] as const),
-    );
+    const collections = await readCollections(user, readable);
     return ok({
       user,
-      collections: Object.fromEntries(entries),
+      collections,
       readable,
       sampleDataDecided: true,
     });

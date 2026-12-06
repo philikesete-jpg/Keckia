@@ -335,9 +335,10 @@ export function useCollection<T extends { id: string }>(
   const workspace = useWorkspace();
   const collections = workspace?.collections || {};
   const rows = (collections[name] ?? []) as T[];
+  const setCollection = workspace?.setCollection;
   const setRows = useCallback(
-    (value: T[] | ((prev: T[]) => T[])) => workspace?.setCollection(name, value as any),
-    [name, workspace],
+    (value: T[] | ((prev: T[]) => T[])) => setCollection?.(name, value as any),
+    [name, setCollection],
   );
   return [rows, setRows];
 }

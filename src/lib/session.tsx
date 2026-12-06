@@ -236,20 +236,34 @@ export const SessionGate: React.FC<{ children: React.ReactNode }> = ({ children 
   }, []);
 
   useEffect(() => {
+    let cancelled = false;
     (async () => {
       try {
-        const res = await api.get<{ user: WorkspaceUser | null }>('auth/me');
-        const existing = res?.user;
-        if (existing) {
-          await begin(existing);
+        const data = await api.get<Bootstrap>('bootstrap');
+        if (cancelled) return;
+        const signedIn = data?.user;
+        if (signedIn) {
+          setUser(signedIn);
+          if (signedIn.mustChangePassword) {
+            setPhase('password');
+            return;
+          }
+          const safeCollections = data?.collections || {};
+          setBootstrap({
+            user: signedIn,
+            collections: safeCollections,
+            readable: data?.readable || [],
+            sampleDataDecided: Boolean(data?.sampleDataDecided),
+          });
+          setPhase('ready');
         } else {
           setPhase('anonymous');
         }
       } catch (error) {
-        // A database that is missing or unreachable answers 503 with an
-        // explanation. Showing that explanation is far more use than dropping
-        // the person on a sign-in form that cannot possibly succeed.
-        if (error instanceof ApiError && error.status === 503) {
+        if (cancelled) return;
+        if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+          setPhase('anonymous');
+        } else if (error instanceof ApiError && error.status === 503) {
           setBlockingError(error.message);
           setPhase('unavailable');
         } else {
@@ -257,7 +271,10 @@ export const SessionGate: React.FC<{ children: React.ReactNode }> = ({ children 
         }
       }
     })();
-  }, [begin]);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   if (phase === 'checking') return <Splash label={`Connecting to ${BRAND.name} operations…`} />;
 

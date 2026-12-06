@@ -1,3 +1,5 @@
+import { ERN_PER_USD } from "../shared/brand";
+import { isAsmaraPalaceHotel, toERN, toUSD } from "./lib/currencyRules";
 import React, { useState, useMemo, useEffect } from 'react';
 import { ShieldCheck } from 'lucide-react';
 import {
@@ -964,7 +966,7 @@ export default function App() {
     const alert: NotificationItem = {
       id: `notif-${Date.now()}`,
       title: `Rental Requisition Letter Logged`,
-      message: `ደብዳቤ ጠለብ ክራይ #${letter.refNumber} generated for ${letter.rentalCompanyName} ($${letter.totalEstimatedCostUSD} USD).`,
+      message: `ደብዳቤ ጠለብ ክራይ #${letter.refNumber} generated for ${letter.rentalCompanyName} (${toERN(letter.totalEstimatedCostUSD, 'USD').toLocaleString()} ERN).`,
       timestamp: 'Just now',
       read: false,
       priority: 'normal',
@@ -1029,7 +1031,7 @@ export default function App() {
     if (costLine.ledgerTransactionId || costLine.linkedLedgerEntryId || costLine.isPayrollAccrued)
       return undefined; // Prevent duplicate or payroll-accrued double counting
     const txnId = `txn-tourcost-${exp.id}-${costLine.id}`;
-    const amountUSD = costLine.actualUSD > 0 ? costLine.actualUSD : costLine.expectedUSD;
+
     const categoryMap: Record<TourCostLine['category'], FinancialTransaction['category']> = {
       hotel: 'Hotel Lodging',
       fuel: 'Vehicle & Transport',
@@ -1051,7 +1053,15 @@ export default function App() {
       sea_tax: 'Sea Tax & Visa Fees',
       visa_fee: 'Sea Tax & Visa Fees',
     };
-    const isUSDItem = costLine.currency === 'USD' || costLine.category === 'sea_tax' || costLine.category === 'visa_fee';
+    const isUSDItem = (costLine.category === 'hotel' && isAsmaraPalaceHotel(exp.hotelId, exp.hotelName))
+      || costLine.category === 'sea_tax' || costLine.category === 'visa_fee';
+    const currency = isUSDItem ? 'USD' : 'ERN';
+    const actual = (costLine.actualNative ?? costLine.actualUSD) > 0;
+    const equivalentUSD = actual ? costLine.actualUSD : costLine.expectedUSD;
+    const savedNative = actual ? costLine.actualNative : costLine.expectedNative;
+    const originalAmount = costLine.currency === currency && savedNative != null
+      ? savedNative
+      : isUSDItem ? equivalentUSD : toERN(equivalentUSD, 'USD');
     const txn: FinancialTransaction = {
       id: txnId,
       date: new Date().toISOString().split('T')[0],
@@ -1059,10 +1069,11 @@ export default function App() {
       category: categoryMap[costLine.category] || 'Tour Packages',
       type: 'Expense',
       description: `Tour Cost (${exp.partyTitle || exp.leadName}): ${costLine.description || costLine.label}`,
-      amountUSD,
-      amountNFA: Math.round(amountUSD * 15),
-      currency: isUSDItem ? 'USD' : 'ERN',
-      originalAmount: isUSDItem ? amountUSD : Math.round(amountUSD * 15),
+      amountUSD: toUSD(originalAmount, currency),
+      amountNFA: toERN(originalAmount, currency),
+      currency,
+      originalAmount,
+      exchangeRate: ERN_PER_USD,
       payerOrPayee: costLine.staffName || exp.hotelName || exp.leadName,
       paymentMethod: isUSDItem ? 'Cash (USD)' : 'Cash (NFA)',
       status: 'Completed',
@@ -1974,6 +1985,9 @@ export default function App() {
         description: `${receipt.vendorName} — ${receipt.description}`,
         amountUSD: receipt.amountUSD,
         amountNFA: receipt.amountNFA,
+        currency: receipt.currency,
+        originalAmount: receipt.currency === 'ERN' ? receipt.amountNFA : receipt.amountUSD,
+        exchangeRate: ERN_PER_USD,
         payerOrPayee: receipt.vendorName,
         paymentMethod: receipt.paymentMethod || 'Cash (USD)',
         status: 'Completed',

@@ -1,10 +1,12 @@
+import { ERN_PER_EUR, ERN_PER_USD, USD_PER_EUR } from "../../shared/brand";
+
 export type CurrencyCode = 'ERN' | 'USD' | 'EUR' | 'GBP' | 'CHF';
 
 export interface CurrencyMeta {
   code: CurrencyCode;
   label: string;
   symbol: string;
-  /** How many USD 1 unit of this currency equals (e.g. 1 EUR = 1.08 USD, 1 ERN = 1/15 USD) */
+  /** How many USD 1 unit of this currency equals (e.g. 1 ERN = 1/15 USD) */
   toUSD: number;
   /** How many ERN (Nakfa) 1 unit of this currency equals (Official rate: 1 USD = 15 ERN) */
   toERN: number;
@@ -15,7 +17,7 @@ export const CURRENCY_META: Record<CurrencyCode, CurrencyMeta> = {
     code: 'ERN',
     label: 'Eritrean Nakfa (ERN)',
     symbol: 'ERN ',
-    toUSD: 1 / 15,
+    toUSD: 1 / ERN_PER_USD,
     toERN: 1,
   },
   USD: {
@@ -23,14 +25,14 @@ export const CURRENCY_META: Record<CurrencyCode, CurrencyMeta> = {
     label: 'US Dollar (USD)',
     symbol: '$',
     toUSD: 1,
-    toERN: 15,
+    toERN: ERN_PER_USD,
   },
   EUR: {
     code: 'EUR',
     label: 'Euro (EUR)',
     symbol: '€',
-    toUSD: 1.08,
-    toERN: 16.2,
+    toUSD: USD_PER_EUR,
+    toERN: ERN_PER_EUR,
   },
   GBP: {
     code: 'GBP',
@@ -81,10 +83,11 @@ export const ERN_LOGISTICS_SUBITEMS: LogisticsSubItem[] = [
   { id: 'crew_accommodation', label: 'Accommodation for Crew, Driver & Guide', defaultUnitERN: 900, unitLabel: 'per night' },
 ];
 
-export function isAsmaraPalaceHotel(hotelIdOrName?: string | null): boolean {
-  if (!hotelIdOrName) return false;
-  const norm = hotelIdOrName.toLowerCase();
-  return norm === 'htl-001' || norm.includes('asmara palace');
+export function isAsmaraPalaceHotel(hotelIdOrName?: string | null, hotelName?: string | null): boolean {
+  return [hotelIdOrName, hotelName].some(value => {
+    const norm = value?.trim().toLowerCase();
+    return norm === 'htl-001' || Boolean(norm?.includes('asmara palace'));
+  });
 }
 
 /**
@@ -92,8 +95,8 @@ export function isAsmaraPalaceHotel(hotelIdOrName?: string | null): boolean {
  * - Hotel Asmara Palace MUST be in USD ('USD')
  * - All other hotels in Eritrea MUST use Nakfa ('ERN')
  */
-export function getHotelCurrency(hotelIdOrName?: string | null): 'ERN' | 'USD' {
-  return isAsmaraPalaceHotel(hotelIdOrName) ? 'USD' : 'ERN';
+export function getHotelCurrency(hotelIdOrName?: string | null, hotelName?: string | null): 'ERN' | 'USD' {
+  return isAsmaraPalaceHotel(hotelIdOrName, hotelName) ? 'USD' : 'ERN';
 }
 
 export function getHotelAllowedCurrencies(hotelIdOrName?: string | null): CurrencyCode[] {
@@ -103,11 +106,8 @@ export function getHotelAllowedCurrencies(hotelIdOrName?: string | null): Curren
 export function convertCurrency(amount: number, from: CurrencyCode, to: CurrencyCode): number {
   const numeric = Number(amount) || 0;
   if (from === to) return Number(numeric.toFixed(2));
-  const inUSD = numeric * (CURRENCY_META[from]?.toUSD ?? 1);
-  if (to === 'USD') return Number(inUSD.toFixed(2));
-  if (to === 'ERN') return Number((inUSD * 15).toFixed(2));
-  const targetRate = CURRENCY_META[to]?.toUSD ?? 1;
-  return Number((inUSD / targetRate).toFixed(2));
+  const inERN = numeric * CURRENCY_META[from].toERN;
+  return Number((inERN / CURRENCY_META[to].toERN).toFixed(2));
 }
 
 export function toUSD(amount: number, currency: CurrencyCode = 'USD'): number {

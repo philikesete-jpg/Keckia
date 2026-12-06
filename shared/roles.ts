@@ -34,6 +34,7 @@ export type RoleKey =
   | "GUIDE"
   | "DRIVER"
   | "DRIVER_GUIDE"
+  | "TICKETING_ADMIN"
   | "TICKETING"
   | "HOTEL_RESERVATIONS"
   | "STAFF_PENDING";
@@ -166,6 +167,13 @@ export const DEFAULT_ROLES: Record<RoleKey, RoleDefinition> = {
     write: ["tickets", "messages"],
     ownRecordsOnly: true,
     can: { issueTicket: true, recordPayment: false, approveIssue: false, manageAccounts: false, viewAllBookings: false, exportReports: false },
+  },
+  TICKETING_ADMIN: {
+    label: "Ticketing Admin",
+    description: "Supervises the ticketing desk and approves Air Travel Club rewards.",
+    view: ["dashboard", "tickets", "messages"],
+    write: ["tickets", "messages"],
+    can: { issueTicket: true, recordPayment: false, approveIssue: false, manageAccounts: false, viewAllBookings: true, exportReports: false },
   },
   HOTEL_RESERVATIONS: {
     label: "Hotel Reservations",

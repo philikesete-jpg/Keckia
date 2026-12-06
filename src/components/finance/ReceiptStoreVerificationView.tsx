@@ -1,3 +1,4 @@
+import { isAsmaraPalaceHotel, toERN, toUSD } from "../../lib/currencyRules";
 import React, { useRef, useState } from 'react';
 import {
   Receipt,
@@ -81,9 +82,9 @@ export const ReceiptStoreVerificationView: React.FC<ReceiptStoreVerificationView
   const [uploadCategory, setUploadCategory] = useState<ExpenseReceipt['vendorCategory']>('Hotel Lodging');
   const [uploadReceiptNo, setUploadReceiptNo] = useState(`REC-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`);
   const [uploadDate, setUploadDate] = useState(new Date().toISOString().split('T')[0]);
-  const [uploadAmountUSD, setUploadAmountUSD] = useState<number>(350);
-  const [uploadCurrency, setUploadCurrency] = useState<'USD' | 'ERN'>('USD');
+  const [uploadAmount, setUploadAmount] = useState<number>(350);
   const [uploadDesc, setUploadDesc] = useState('');
+  const uploadCurrency = isAsmaraPalaceHotel(uploadVendor) || /(?:sea|marine) tax|visa fee/i.test(uploadDesc) ? 'USD' : 'ERN';
   const [uploadTaxId, setUploadTaxId] = useState('TIN-ER-');
   const [uploadPaymentMethod, setUploadPaymentMethod] = useState<PaymentMethod>('Bank Wire');
   const [uploadSelectedFile, setUploadSelectedFile] = useState<File | null>(null);
@@ -175,8 +176,7 @@ export const ReceiptStoreVerificationView: React.FC<ReceiptStoreVerificationView
         setUploadVendor('Hotel Asmara Palace S.C.');
         setUploadCategory('Hotel Lodging');
         setUploadReceiptNo('REC-HTL-9044');
-        setUploadAmountUSD(640);
-        setUploadCurrency('USD');
+        setUploadAmount(640);
         setUploadTaxId('TIN-ER-991204');
         setUploadDesc('Deluxe suite reservation block (2 nights) with breakfast for international guests.');
         setUploadPaymentMethod('Bank Wire');
@@ -184,8 +184,7 @@ export const ReceiptStoreVerificationView: React.FC<ReceiptStoreVerificationView
         setUploadVendor('Eri-Rent Car Services Asmara');
         setUploadCategory('Car & Vehicle Rental');
         setUploadReceiptNo('REC-ERI-RNT-089');
-        setUploadAmountUSD(480);
-        setUploadCurrency('USD');
+        setUploadAmount(toERN(480, 'USD'));
         setUploadTaxId('TIN-ER-771802');
         setUploadDesc('4-Day 4WD Land Cruiser Prado rental for Debub archaeological convoy.');
         setUploadPaymentMethod('Bank Wire');
@@ -193,8 +192,7 @@ export const ReceiptStoreVerificationView: React.FC<ReceiptStoreVerificationView
         setUploadVendor('Massawa Marine Charters & Boat Rentals');
         setUploadCategory('Boat & Marine Charter');
         setUploadReceiptNo('REC-MSW-BOAT-055');
-        setUploadAmountUSD(840);
-        setUploadCurrency('USD');
+        setUploadAmount(toERN(840, 'USD'));
         setUploadTaxId('TIN-MSW-44019');
         setUploadDesc('Twin-engine marine speedboat charter for 3 days to Madote & Dissei coral reefs.');
         setUploadPaymentMethod('Cash (USD)');
@@ -202,8 +200,7 @@ export const ReceiptStoreVerificationView: React.FC<ReceiptStoreVerificationView
         setUploadVendor('National Petroleum Depot (Asmara Station)');
         setUploadCategory('Fuel Depot & Petrol');
         setUploadReceiptNo('FLT-FUEL-312');
-        setUploadAmountUSD(260);
-        setUploadCurrency('ERN');
+        setUploadAmount(toERN(260, 'USD'));
         setUploadTaxId('TIN-ER-DEPOT-01');
         setUploadDesc('220 Liters fleet diesel allocation for Massawa-Asmara convoy.');
         setUploadPaymentMethod('Cash (NFA)');
@@ -211,8 +208,7 @@ export const ReceiptStoreVerificationView: React.FC<ReceiptStoreVerificationView
         setUploadVendor('Ministry of Tourism - State Revenue Office');
         setUploadCategory('Government & Permits');
         setUploadReceiptNo('MOT-REV-908');
-        setUploadAmountUSD(120);
-        setUploadCurrency('ERN');
+        setUploadAmount(toERN(120, 'USD'));
         setUploadTaxId('GOV-ER-MOT-001');
         setUploadDesc('Official regional permit stamp fee for Semenawi Bahri and Dahlak archipelago transit.');
         setUploadPaymentMethod('Cash (NFA)');
@@ -222,7 +218,7 @@ export const ReceiptStoreVerificationView: React.FC<ReceiptStoreVerificationView
 
   const handleUploadSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!uploadVendor.trim() || uploadAmountUSD <= 0) return;
+    if (!uploadVendor.trim() || uploadAmount <= 0) return;
     if (!uploadFilePreview) {
       setUploadFileError('Upload a photo or PDF of the receipt before saving.');
       return;
@@ -234,8 +230,8 @@ export const ReceiptStoreVerificationView: React.FC<ReceiptStoreVerificationView
       vendorName: uploadVendor.trim(),
       vendorCategory: uploadCategory,
       date: uploadDate,
-      amountUSD: Number(uploadAmountUSD),
-      amountNFA: Number(uploadAmountUSD) * 15,
+      amountUSD: toUSD(uploadAmount, uploadCurrency),
+      amountNFA: toERN(uploadAmount, uploadCurrency),
       currency: uploadCurrency,
       description: uploadDesc.trim() || `Receipt from ${uploadVendor}`,
       verificationStatus: 'Pending Review',
@@ -249,8 +245,8 @@ export const ReceiptStoreVerificationView: React.FC<ReceiptStoreVerificationView
       ocrExtractedData: {
         merchantName: uploadVendor.trim(),
         detectedDate: uploadDate,
-        detectedTotalUSD: Number(uploadAmountUSD),
-        detectedTotalERN: Number(uploadAmountUSD) * 15,
+        detectedTotalUSD: toUSD(uploadAmount, uploadCurrency),
+        detectedTotalERN: toERN(uploadAmount, uploadCurrency),
         taxRegNumber: uploadTaxId.trim() || undefined,
       },
     };
@@ -1125,14 +1121,15 @@ export const ReceiptStoreVerificationView: React.FC<ReceiptStoreVerificationView
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Amount (USD) *
+                    Amount ({uploadCurrency}) *
                   </label>
                   <input
                     type="number"
                     required
-                    min={1}
-                    value={uploadAmountUSD}
-                    onChange={(e) => setUploadAmountUSD(Number(e.target.value))}
+                    min={0.01}
+                    step={0.01}
+                    value={uploadAmount}
+                    onChange={(e) => setUploadAmount(Number(e.target.value))}
                     className="w-full px-3.5 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-900 focus:bg-white focus:outline-hidden focus:ring-1 focus:ring-amber-500 font-mono font-bold"
                   />
                 </div>
@@ -1144,7 +1141,7 @@ export const ReceiptStoreVerificationView: React.FC<ReceiptStoreVerificationView
                   <input
                     type="text"
                     disabled
-                    value={`${(uploadAmountUSD * 15).toLocaleString()} ERN`}
+                    value={`${toERN(uploadAmount, uploadCurrency).toLocaleString()} ERN`}
                     className="w-full px-3.5 py-2 rounded-xl bg-slate-100 border border-slate-200 text-xs text-slate-600 font-mono font-semibold"
                   />
                 </div>

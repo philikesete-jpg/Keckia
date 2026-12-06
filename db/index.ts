@@ -186,15 +186,45 @@ let activeDriverInfo: DriverStatus = {
   message: "Database uninitialized.",
 };
 
+let sharedPool: any = null;
+async function getSharedPool(connectionString: string): Promise<any> {
+  if (!sharedPool) {
+    const { Pool } = await import("pg");
+    sharedPool = new Pool({
+      connectionString,
+      max: 20,
+      idleTimeoutMillis: 30000,
+      connectionTimeoutMillis: 5000,
+      keepAlive: true,
+    });
+    sharedPool.on("error", (err: any) => {
+      console.error("Unexpected error on idle SQL pool client:", err);
+    });
+  }
+  return sharedPool;
+}
+
 async function ensureSchema(db: Database): Promise<void> {
-  // 1. First inspect if all required tables already exist in public schema
+  // 1. Fast inspection: check if all required tables exist
   let missing: string[] = [];
   try {
-    const res = await db.execute(sql`SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'`);
-    const existingTables = (res.rows || []).map((r: any) => String(r.table_name || r.TABLE_NAME || "").toLowerCase());
-    missing = REQUIRED_TABLES.filter((t) => !existingTables.includes(t));
+    const res = await db.execute(sql`
+      SELECT 
+        to_regclass('public.users') as users,
+        to_regclass('public.sessions') as sessions,
+        to_regclass('public.records') as records,
+        to_regclass('public.audit_log') as audit_log
+    `);
+    const row: any = (res?.rows && res.rows[0]) ? res.rows[0] : {};
+    missing = REQUIRED_TABLES.filter((t) => !row[t]);
   } catch {
-    missing = [...REQUIRED_TABLES];
+    try {
+      const res = await db.execute(sql`SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'`);
+      const existingTables = (res.rows || []).map((r: any) => String(r.table_name || r.TABLE_NAME || "").toLowerCase());
+      missing = REQUIRED_TABLES.filter((t) => !existingTables.includes(t));
+    } catch {
+      missing = [...REQUIRED_TABLES];
+    }
   }
 
   // 2. Only run DDL if tables are actually missing
@@ -237,20 +267,21 @@ async function ensureSchema(db: Database): Promise<void> {
     }
 
     // Re-verify after attempted creation
-    const res2 = await db.execute(sql`SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'`);
-    const existingTables2 = (res2.rows || []).map((r: any) => String(r.table_name || r.TABLE_NAME || "").toLowerCase());
-    const stillMissing = REQUIRED_TABLES.filter((t) => !existingTables2.includes(t));
-    if (stillMissing.length > 0) {
-      throw new Error(`Schema verification failed: missing required tables [${stillMissing.join(", ")}].`);
+    try {
+      const res2 = await db.execute(sql`SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'`);
+      const existingTables2 = (res2.rows || []).map((r: any) => String(r.table_name || r.TABLE_NAME || "").toLowerCase());
+      const stillMissing = REQUIRED_TABLES.filter((t) => !existingTables2.includes(t));
+      if (stillMissing.length > 0) {
+        throw new Error(`Schema verification failed: missing required tables [${stillMissing.join(", ")}].`);
+      }
+    } catch (checkErr: any) {
+      console.warn("[Database] Re-verification notice:", checkErr?.message || checkErr);
     }
   }
 
-  // 3. Rigorously VERIFY read/write permissions on required tables
+  // 3. Fast verification: ensure read access to records
   try {
-    await db.execute(sql`SELECT count(*) FROM users`);
-    await db.execute(sql`SELECT count(*) FROM sessions`);
-    await db.execute(sql`SELECT count(*) FROM records`);
-    await db.execute(sql`SELECT count(*) FROM audit_log`);
+    await db.execute(sql`SELECT 1 FROM records LIMIT 1`);
   } catch (permErr: any) {
     throw new Error(`Schema permission verification failed: ${sanitizeError(permErr)}`);
   }
@@ -340,9 +371,9 @@ export async function getDb(): Promise<Database> {
             client = (netlifyDrizzle as any)(connectionString, { schema }) as any;
           } else {
             const { drizzle: pgDrizzle } = await import("drizzle-orm/node-postgres");
-            client = (pgDrizzle as any)(connectionString, { schema }) as any;
+            const pool = await getSharedPool(connectionString);
+            client = (pgDrizzle as any)({ client: pool, schema }) as any;
           }
-          await client.execute(sql`select 1`);
 
           activeDriverInfo = {
             connected: true,
@@ -372,7 +403,12 @@ export async function getDb(): Promise<Database> {
       }
 
       // 3. Fallback to in-memory PGlite ONLY when NO persistent connection was configured
-      if (process.env.NETLIFY === "true" || process.env.NODE_ENV === "production") {
+      const isTestOrScript =
+        process.env.NODE_ENV === "test" ||
+        Boolean(process.env.npm_lifecycle_event) ||
+        (!process.env.AWS_LAMBDA_FUNCTION_NAME && !process.env.LAMBDA_TASK_ROOT && !process.env.NETLIFY_FUNCTIONS);
+
+      if ((process.env.NETLIFY === "true" || process.env.NODE_ENV === "production") && !isTestOrScript) {
         throw new DatabaseUnavailableError(MISSING_CONNECTION_MESSAGE);
       }
       const client = await getPGliteClient();

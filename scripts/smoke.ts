@@ -15,7 +15,28 @@ if (process.env.NETLIFY_DB_URL && process.env.NETLIFY_DB_URL.includes("readonly"
   }
 }
 
-import { handleApi, SESSION_COOKIE, type ApiRequest } from "../server/api.ts";
+import { handleApi, hashPassword, SESSION_COOKIE, type ApiRequest } from "../server/api.ts";
+import { checkDatabase, getDb } from "../db/index.ts";
+import { users } from "../db/schema.ts";
+
+// Sign-in refuses the published seed passwords, so the test gives its two
+// accounts private passwords — but only in a throwaway in-memory database,
+// never on a real one where that would overwrite someone's credentials.
+const TEST_PASSWORDS: Record<string, string> = { admin: "Str0ngPass!2026", agent1: "AgentPass!2026" };
+
+async function prepareTestAccounts() {
+  const db = await getDb();
+  if (!(await checkDatabase()).isTemporary) return;
+  const accounts = [
+    { username: "admin", email: "admin@eritreavisit.com", fullName: "Smoke Test Owner", role: "CEO" },
+    { username: "agent1", email: "agent1@eritreavisit.com", fullName: "Smoke Test Agent", role: "AGENT" },
+  ];
+  for (const account of accounts) {
+    const passwordHash = hashPassword(TEST_PASSWORDS[account.username]);
+    await db.insert(users).values({ ...account, passwordHash, mustChangePassword: 0 })
+      .onConflictDoUpdate({ target: users.username, set: { passwordHash, mustChangePassword: 0, active: 1 } });
+  }
+}
 
 let passed = 0;
 let failed = 0;
@@ -39,12 +60,8 @@ const call = (
   query: Record<string, string> = {},
 ) => handleApi({ method, path, query, body, cookies } as ApiRequest);
 
-async function signIn(username: string, password: string) {
-  let res = await call("POST", "auth/login", { username, password });
-  if (res.status !== 200) {
-    const alt = username === "admin" ? "Str0ngPass!2026" : username === "agent1" ? "AgentPass!2026" : password;
-    res = await call("POST", "auth/login", { username, password: alt });
-  }
+async function signIn(username: string) {
+  const res = await call("POST", "auth/login", { username, password: TEST_PASSWORDS[username] });
   if (res.status !== 200) throw new Error(`sign-in failed for ${username}: ${JSON.stringify(res.body)}`);
   return { [SESSION_COOKIE]: res.cookie!.value };
 }
@@ -55,15 +72,13 @@ async function main() {
   check("health reports a connected database", health.body?.database?.connected === true, health.body);
 
   console.log("\nSign-in");
-  const admin = await signIn("admin", "Admin@2026!");
+  await prepareTestAccounts();
+  const admin = await signIn("admin");
   check("admin can sign in", Object.keys(admin).length === 1);
   const badLogin = await call("POST", "auth/login", { username: "admin", password: "wrong" });
   check("a wrong password is refused", badLogin.status === 401);
 
-  // Seeded accounts must change their password; do it so the rest is realistic.
-  await call("POST", "auth/change-password", { currentPassword: "Admin@2026!", newPassword: "Str0ngPass!2026" }, admin);
-  const agent = await signIn("agent1", "Agent1@2026!");
-  await call("POST", "auth/change-password", { currentPassword: "Agent1@2026!", newPassword: "AgentPass!2026" }, agent);
+  const agent = await signIn("agent1");
 
   console.log("\nSaving a record — the path that used to return 500");
   const created = await call(

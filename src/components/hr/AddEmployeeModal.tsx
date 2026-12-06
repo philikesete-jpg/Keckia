@@ -1,3 +1,4 @@
+import { ERN_PER_USD } from "../../../shared/brand";
 import React, { useRef, useState } from 'react';
 import {
   X,
@@ -266,7 +267,7 @@ export const AddEmployeeModal: React.FC<AddEmployeeModalProps> = ({
   const [hrOfficer, setHrOfficer] = useState('Martha Kibreab (Senior HR Compliance Officer)');
   const [hrAssignedDept, setHrAssignedDept] = useState('Licensed Tour Guides');
   const [salaryTier, setSalaryTier] = useState<SalaryTier>('Tier 3 - Associate');
-  const [salaryAmount, setSalaryAmount] = useState<number | ''>(1800);
+  const [salaryAmount, setSalaryAmount] = useState<number | ''>(1800 * ERN_PER_USD);
 
   // --- Page 6 State: HR Verification & Onboarding ---
   const [docsReceived, setDocsReceived] = useState<string[]>([
@@ -477,7 +478,7 @@ export const AddEmployeeModal: React.FC<AddEmployeeModalProps> = ({
       departmentId: finalDeptId,
       departmentName: finalDeptName,
       salaryTier,
-      salaryAmount: Number(salaryAmount) || 0,
+      salaryAmount: (Number(salaryAmount) || 0) / ERN_PER_USD,
       hireDate: dateOfJoining || new Date().toISOString().split('T')[0],
       status: 'Active' as StaffStatus,
       avatar: photoUrl,
@@ -2204,7 +2205,7 @@ export const AddEmployeeModal: React.FC<AddEmployeeModalProps> = ({
             </select>
           </div>
           <div>
-            <label className="block font-bold text-slate-700 mb-1">Monthly Salary (USD):</label>
+            <label className="block font-bold text-slate-700 mb-1">Monthly Salary (ERN):</label>
             <input
               type="number"
               min={0}

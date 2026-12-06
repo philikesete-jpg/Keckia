@@ -79,7 +79,7 @@ export const NewTourBookingModal: React.FC<NewTourBookingModalProps> = ({
   const selectedGuideObj = employees.find((e) => e.id === guideId);
   const selectedDriverObj = employees.find((e) => e.id === driverId);
   const selectedHotelObj = hotels.find((h) => h.id === hotelId);
-  const hotelCurrency = selectedHotelObj ? getHotelCurrency(selectedHotelObj.id || selectedHotelObj.name) : 'ERN';
+  const hotelCurrency = selectedHotelObj ? getHotelCurrency(selectedHotelObj.id, selectedHotelObj.name) : 'ERN';
 
   const totalPackageNative = travelersCount * pricePerPersonNative;
   const pricePerPersonUSD = toUSD(pricePerPersonNative, packageCurrency);
@@ -246,7 +246,7 @@ export const NewTourBookingModal: React.FC<NewTourBookingModalProps> = ({
               >
                 <option value={NONE}>None</option>
                 {hotels.map((h) => {
-                  const hCurr = getHotelCurrency(h.id || h.name);
+                  const hCurr = getHotelCurrency(h.id, h.name);
                   return (
                     <option key={h.id} value={h.id}>
                       {h.name} ({h.city}) — [{hCurr}]

@@ -1,3 +1,4 @@
+import { ERN_PER_USD } from "../../../shared/brand";
 import React, { useState, useMemo } from 'react';
 import {
   Users,
@@ -76,7 +77,7 @@ export const PayrollManagementView: React.FC<PayrollManagementViewProps> = ({
 
   // Configurable Currency & Deduction Rules (Salaries must use Eritrean Nakfa ERN)
   const [currencyUnit, setCurrencyUnit] = useState<'USD' | 'ERN'>('ERN');
-  const [exchangeRate, setExchangeRate] = useState<number>(15.0);
+  const exchangeRate = ERN_PER_USD;
   const [pensionRatePercent, setPensionRatePercent] = useState<number>(5.0);
   const [taxRatePercent, setTaxRatePercent] = useState<number>(7.0);
 
@@ -575,7 +576,8 @@ export const PayrollManagementView: React.FC<PayrollManagementViewProps> = ({
       description: `${periodInfo.label} — Full Staff Compensation & Tour Field Allowances (${totals.employeeCount} Staff: ${totals.permanentStaffCount} Salaried, ${totals.fieldCrewCount} Guides/Drivers, ${totals.salesAgentCount} Sales Agents)`,
       amountUSD: totals.netUSD,
       amountNFA: totals.netERN,
-      currency: 'USD',
+      currency: 'ERN',
+      originalAmount: totals.netERN,
       exchangeRate,
       payerOrPayee: 'All EritreaVisit Staff & Expedition Guides',
       payerPayeeType: 'Driver / Guide / Staff',
@@ -779,14 +781,7 @@ export const PayrollManagementView: React.FC<PayrollManagementViewProps> = ({
           </div>
           <div className="flex items-center justify-between p-2.5 rounded-xl bg-slate-50 border border-slate-200">
             <span className="font-semibold text-slate-600">USD/ERN Rate:</span>
-            <input
-              type="number"
-              min="1"
-              step="0.5"
-              value={exchangeRate}
-              onChange={(e) => setExchangeRate(Number(e.target.value) || 15)}
-              className="w-20 px-2 py-1 rounded-lg bg-white border border-slate-300 font-mono font-bold text-right"
-            />
+            <span className="font-mono font-bold">{exchangeRate}:1</span>
           </div>
           <div className="flex items-center justify-between p-2.5 rounded-xl bg-slate-50 border border-slate-200">
             <span className="font-semibold text-slate-600">Income Tax (%):</span>

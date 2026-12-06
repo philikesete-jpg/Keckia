@@ -1,3 +1,5 @@
+import { ERN_PER_USD } from "../../../shared/brand";
+import { toERN } from "../../lib/currencyRules";
 import React, { useState } from 'react';
 import {
   X,
@@ -319,8 +321,8 @@ export const RentalLetterModal: React.FC<RentalLetterModalProps> = ({
       'Start Date',
       'End Date',
       'Days',
-      'Daily Rate (USD)',
-      'Total Cost (USD)',
+      'Daily Rate (ERN)',
+      'Total Cost (ERN)',
       'Destination / Route',
       'Driver / Captain Arrangement',
       'Tour Purpose',
@@ -334,8 +336,8 @@ export const RentalLetterModal: React.FC<RentalLetterModalProps> = ({
       it.startDate,
       it.endDate,
       it.daysCount,
-      it.dailyRateUSD,
-      it.totalCostUSD,
+      toERN(it.dailyRateUSD, 'USD'),
+      toERN(it.totalCostUSD, 'USD'),
       it.routeOrDestination,
       it.driverOrCaptainArrangement,
       it.purposeOrTour,
@@ -755,12 +757,12 @@ export const RentalLetterModal: React.FC<RentalLetterModalProps> = ({
                         </div>
 
                         <div>
-                          <label className="block text-[10px] font-semibold text-slate-500 mb-1">Daily Rate (USD)</label>
+                          <label className="block text-[10px] font-semibold text-slate-500 mb-1">Daily Rate (ERN)</label>
                           <input
                             type="number"
                             min="0"
-                            value={it.dailyRateUSD}
-                            onChange={(e) => handleUpdateItem(it.id, 'dailyRateUSD', Number(e.target.value))}
+                            value={toERN(it.dailyRateUSD, 'USD')}
+                            onChange={(e) => handleUpdateItem(it.id, 'dailyRateUSD', Number(e.target.value) / ERN_PER_USD)}
                             className="w-full px-2.5 py-1.5 rounded bg-slate-50 border border-slate-300 text-xs font-mono font-bold text-emerald-700"
                           />
                         </div>
@@ -800,7 +802,7 @@ export const RentalLetterModal: React.FC<RentalLetterModalProps> = ({
 
                       <div className="flex justify-end pt-1">
                         <span className="text-xs font-bold text-slate-800">
-                          Subtotal Cost: <span className="font-mono text-emerald-700">${it.totalCostUSD.toLocaleString()} USD</span>
+                          Subtotal Cost: <span className="font-mono text-emerald-700">{toERN(it.totalCostUSD, 'USD').toLocaleString()} ERN</span>
                         </span>
                       </div>
                     </div>
@@ -907,7 +909,7 @@ export const RentalLetterModal: React.FC<RentalLetterModalProps> = ({
                           <th className="py-2.5 px-3 border-r border-slate-700 text-center">Days</th>
                           <th className="py-2.5 px-3 border-r border-slate-700 text-right">Daily Rate</th>
                           <th className="py-2.5 px-3 border-r border-slate-700">Route / Operations Area</th>
-                          <th className="py-2.5 px-3 text-right">Total (USD)</th>
+                          <th className="py-2.5 px-3 text-right">Total (ERN)</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-200 bg-white">
@@ -936,13 +938,13 @@ export const RentalLetterModal: React.FC<RentalLetterModalProps> = ({
                               {it.daysCount}
                             </td>
                             <td className="py-3 px-3 font-mono text-right border-r border-slate-200">
-                              ${it.dailyRateUSD}
+                              {toERN(it.dailyRateUSD, 'USD').toLocaleString()}
                             </td>
                             <td className="py-3 px-3 text-[11px] font-medium text-slate-700 border-r border-slate-200">
                               {it.routeOrDestination}
                             </td>
                             <td className="py-3 px-3 font-mono font-bold text-right text-emerald-800">
-                              ${it.totalCostUSD.toLocaleString()}
+                              {toERN(it.totalCostUSD, 'USD').toLocaleString()}
                             </td>
                           </tr>
                         ))}
@@ -950,10 +952,10 @@ export const RentalLetterModal: React.FC<RentalLetterModalProps> = ({
                       <tfoot>
                         <tr className="bg-slate-100 font-bold border-t-2 border-slate-300">
                           <td colSpan={7} className="py-2.5 px-3 text-right text-slate-700 uppercase font-mono text-[11px]">
-                            Total Estimated Rental Commitment (USD):
+                            Total Estimated Rental Commitment (ERN):
                           </td>
                           <td className="py-2.5 px-3 text-right font-mono text-emerald-900 text-sm">
-                            ${totalEstimatedCostUSD.toLocaleString()}
+                            {toERN(totalEstimatedCostUSD, 'USD').toLocaleString()}
                           </td>
                         </tr>
                       </tfoot>
@@ -1002,7 +1004,7 @@ export const RentalLetterModal: React.FC<RentalLetterModalProps> = ({
         <div className="p-4 sm:px-6 bg-white border-t border-slate-200 flex flex-wrap items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-2 text-xs text-slate-500">
             <span className="font-semibold text-slate-700">Total Commitment:</span>
-            <strong className="text-emerald-700 font-mono text-sm">${totalEstimatedCostUSD.toLocaleString()} USD</strong>
+            <strong className="text-emerald-700 font-mono text-sm">{toERN(totalEstimatedCostUSD, 'USD').toLocaleString()} ERN</strong>
             <span className="text-slate-400">|</span>
             <span>{items.length} Asset Item(s)</span>
           </div>

@@ -1,3 +1,5 @@
+import { ERN_PER_USD } from "../../../shared/brand";
+import { toERN } from "../../lib/currencyRules";
 import { useOptions } from '../../lib/settings';
 import React, { useState } from 'react';
 import {
@@ -149,11 +151,8 @@ export const AddEditVehicleModal: React.FC<AddEditVehicleModalProps> = ({
   const [rentalContactPhone, setRentalContactPhone] = useState(
     vehicle?.rentalContactPhone || '+291 1 '
   );
-  const [rentalDailyRateUSD, setRentalDailyRateUSD] = useState(
-    vehicle?.rentalDailyRateUSD || 120
-  );
   const [rentalDailyRateERN, setRentalDailyRateERN] = useState(
-    vehicle?.rentalDailyRateERN || 1800
+    vehicle?.rentalDailyRateERN ?? toERN(vehicle?.rentalDailyRateUSD ?? 120, 'USD')
   );
   const [rentalStartDate, setRentalStartDate] = useState(
     vehicle?.rentalStartDate || new Date().toISOString().split('T')[0]
@@ -164,11 +163,11 @@ export const AddEditVehicleModal: React.FC<AddEditVehicleModalProps> = ({
   const [rentalDaysCount, setRentalDaysCount] = useState(
     vehicle?.rentalDaysCount || 7
   );
-  const [totalRentCostUSD, setTotalRentCostUSD] = useState(
-    vehicle?.totalRentCostUSD || 840
+  const [totalRentCostERN, setTotalRentCostERN] = useState(
+    toERN(vehicle?.totalRentCostUSD ?? 840, 'USD')
   );
-  const [totalRentPaidUSD, setTotalRentPaidUSD] = useState(
-    vehicle?.totalRentPaidUSD || 0
+  const [totalRentPaidERN, setTotalRentPaidERN] = useState(
+    toERN(vehicle?.totalRentPaidUSD ?? 0, 'USD')
   );
   const [rentalPaymentStatus, setRentalPaymentStatus] = useState<Vehicle['rentalPaymentStatus']>(
     vehicle?.rentalPaymentStatus || 'Pending'
@@ -225,8 +224,8 @@ export const AddEditVehicleModal: React.FC<AddEditVehicleModalProps> = ({
   // Auto calculate total rent cost
   const handleDaysOrRateChange = (days: number, rate: number) => {
     setRentalDaysCount(days);
-    setRentalDailyRateUSD(rate);
-    setTotalRentCostUSD(days * rate);
+    setRentalDailyRateERN(rate);
+    setTotalRentCostERN(days * rate);
   };
 
   const toggleFeature = (feature: string) => {
@@ -246,7 +245,7 @@ export const AddEditVehicleModal: React.FC<AddEditVehicleModalProps> = ({
 
   const isMarine = category === 'Boat / Marine Vessel' || type === 'Marine Speedboat' || type === 'Traditional Motorized Dhow';
   const isRented = ownershipType === 'Rented / Third-Party';
-  const totalRentPendingUSD = Math.max(0, totalRentCostUSD - totalRentPaidUSD);
+  const totalRentPendingERN = Math.max(0, totalRentCostERN - totalRentPaidERN);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -285,15 +284,15 @@ export const AddEditVehicleModal: React.FC<AddEditVehicleModalProps> = ({
         rentalCompany,
         rentalContactPerson: rentalContactPerson || undefined,
         rentalContactPhone: rentalContactPhone || undefined,
-        rentalDailyRateUSD: Number(rentalDailyRateUSD),
+        rentalDailyRateUSD: rentalDailyRateERN / ERN_PER_USD,
         rentalDailyRateERN: Number(rentalDailyRateERN),
         rentalStartDate,
         rentalEndDate,
         rentalDaysCount: Number(rentalDaysCount),
-        totalRentCostUSD: Number(totalRentCostUSD),
-        totalRentPaidUSD: Number(totalRentPaidUSD),
-        totalRentPendingUSD: Number(totalRentPendingUSD),
-        rentalPaymentStatus: totalRentPendingUSD === 0 ? 'Paid' : totalRentPaidUSD > 0 ? 'Partial' : 'Pending',
+        totalRentCostUSD: totalRentCostERN / ERN_PER_USD,
+        totalRentPaidUSD: totalRentPaidERN / ERN_PER_USD,
+        totalRentPendingUSD: totalRentPendingERN / ERN_PER_USD,
+        rentalPaymentStatus: totalRentPendingERN === 0 ? 'Paid' : totalRentPaidERN > 0 ? 'Partial' : 'Pending',
         driverOrCaptainProvided,
         fuelIncludedInRent,
         rentalAgreementRef,
@@ -614,12 +613,12 @@ export const AddEditVehicleModal: React.FC<AddEditVehicleModalProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 bg-white p-3 rounded-xl border border-amber-200">
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">
-                    Daily Rate (USD) *
+                    Daily Rate (ERN) *
                   </label>
                   <input
                     type="number"
                     min={1}
-                    value={rentalDailyRateUSD}
+                    value={rentalDailyRateERN}
                     onChange={(e) => handleDaysOrRateChange(rentalDaysCount, Number(e.target.value))}
                     className="w-full p-2 rounded-lg border border-slate-300 bg-slate-50 font-mono font-bold text-emerald-700"
                   />
@@ -657,7 +656,7 @@ export const AddEditVehicleModal: React.FC<AddEditVehicleModalProps> = ({
                     type="number"
                     min={1}
                     value={rentalDaysCount}
-                    onChange={(e) => handleDaysOrRateChange(Number(e.target.value), rentalDailyRateUSD)}
+                    onChange={(e) => handleDaysOrRateChange(Number(e.target.value), rentalDailyRateERN)}
                     className="w-full p-2 rounded-lg border border-slate-300 bg-slate-50 font-mono font-bold"
                   />
                 </div>
@@ -667,36 +666,36 @@ export const AddEditVehicleModal: React.FC<AddEditVehicleModalProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">
-                    Total Rent Cost (USD)
+                    Total Rent Cost (ERN)
                   </label>
                   <input
                     type="number"
-                    value={totalRentCostUSD}
-                    onChange={(e) => setTotalRentCostUSD(Number(e.target.value))}
+                    value={totalRentCostERN}
+                    onChange={(e) => setTotalRentCostERN(Number(e.target.value))}
                     className="w-full p-2 rounded-lg border border-slate-300 bg-white font-mono font-bold text-slate-900"
                   />
                 </div>
 
                 <div>
                   <label className="block font-semibold text-emerald-800 mb-1">
-                    Amount Paid (USD)
+                    Amount Paid (ERN)
                   </label>
                   <input
                     type="number"
                     min={0}
-                    max={totalRentCostUSD}
-                    value={totalRentPaidUSD}
-                    onChange={(e) => setTotalRentPaidUSD(Number(e.target.value))}
+                    max={totalRentCostERN}
+                    value={totalRentPaidERN}
+                    onChange={(e) => setTotalRentPaidERN(Number(e.target.value))}
                     className="w-full p-2 rounded-lg border border-emerald-300 bg-white font-mono font-bold text-emerald-700"
                   />
                 </div>
 
                 <div>
                   <label className="block font-semibold text-amber-800 mb-1">
-                    Pending Balance (USD)
+                    Pending Balance (ERN)
                   </label>
                   <div className="w-full p-2 rounded-lg bg-amber-100 border border-amber-300 font-mono font-bold text-amber-900">
-                    ${totalRentPendingUSD.toLocaleString()} USD
+                    {totalRentPendingERN.toLocaleString()} ERN
                   </div>
                 </div>
 

@@ -22,7 +22,7 @@ import {
   TourPackage,
   TourSchedule,
 } from '../../types';
-import { getHotelCurrency, isAsmaraPalaceHotel } from '../../lib/currencyRules';
+import { getHotelCurrency, isAsmaraPalaceHotel, toERN, toUSD } from '../../lib/currencyRules';
 
 interface HotelReservationModalProps {
   hotels: Hotel[];
@@ -99,14 +99,15 @@ export const HotelReservationModal: React.FC<HotelReservationModalProps> = ({
   const selectedPackage = packages.find((p) => p.id === selectedPackageId) || packages[0];
 
   // Price & Commission calculations (Asmara Palace = USD; all other hotels = ERN)
-  const hotelCurrency = getHotelCurrency(selectedHotel?.id || selectedHotel?.name);
-  const pricePerNightUSD = selectedRoomType ? selectedRoomType.pricePerNightUSD : 120;
-  const pricePerNightERN = selectedRoomType
-    ? selectedRoomType.pricePerNightNFA || pricePerNightUSD * 15
-    : pricePerNightUSD * 15;
+  const hotelCurrency = getHotelCurrency(selectedHotel?.id, selectedHotel?.name);
+  const storedUSD = selectedRoomType?.pricePerNightUSD ?? 120;
+  const pricePerNightERN = hotelCurrency === 'ERN'
+    ? selectedRoomType?.pricePerNightNFA ?? toERN(storedUSD, 'USD')
+    : toERN(storedUSD, 'USD');
+  const pricePerNightUSD = hotelCurrency === 'ERN' ? toUSD(pricePerNightERN, 'ERN') : storedUSD;
   const pricePerNight = pricePerNightUSD;
-  const totalAmount = pricePerNightUSD * numberOfNights * numberOfRooms;
   const totalAmountNFA = pricePerNightERN * numberOfNights * numberOfRooms;
+  const totalAmount = hotelCurrency === 'ERN' ? toUSD(totalAmountNFA, 'ERN') : pricePerNightUSD * numberOfNights * numberOfRooms;
   const commissionEligibleAmount =
     customEligibleAmount.trim() !== '' ? Math.max(0, Number(customEligibleAmount) || 0) : totalAmount;
   const calculatedCommissionUSD = Number(
@@ -337,7 +338,7 @@ export const HotelReservationModal: React.FC<HotelReservationModalProps> = ({
                       : 'bg-emerald-100 text-emerald-900 border border-emerald-300'
                   }`}
                 >
-                  Currency: {hotelCurrency} ({isAsmaraPalaceHotel(selectedHotel?.id || selectedHotel?.name) ? 'Asmara Palace USD' : 'Local Hotel ERN'})
+                  Currency: {hotelCurrency} ({isAsmaraPalaceHotel(selectedHotel?.id, selectedHotel?.name) ? 'Asmara Palace USD' : 'Local Hotel ERN'})
                 </span>
               </label>
               <select
@@ -346,7 +347,7 @@ export const HotelReservationModal: React.FC<HotelReservationModalProps> = ({
                 className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 font-semibold text-slate-900 focus:bg-white focus:ring-1 focus:ring-blue-500"
               >
                 {hotels.map((h) => {
-                  const hCurr = getHotelCurrency(h.id || h.name);
+                  const hCurr = getHotelCurrency(h.id, h.name);
                   return (
                     <option key={h.id} value={h.id}>
                       {h.name} ({h.city} · {h.starRating}★ · {hCurr})

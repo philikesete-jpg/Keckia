@@ -1,3 +1,5 @@
+import { ERN_PER_USD } from "../../../shared/brand";
+import { toERN, toUSD } from "../../lib/currencyRules";
 import React, { useState, useMemo } from 'react';
 import {
   Truck,
@@ -123,7 +125,7 @@ export const TransportManagementView: React.FC<TransportManagementViewProps> = (
 
   // Quick Payment Modal State
   const [paymentModalVehicle, setPaymentModalVehicle] = useState<Vehicle | null>(null);
-  const [paymentAmountUSD, setPaymentAmountUSD] = useState<number>(0);
+  const [paymentAmountERN, setPaymentAmountERN] = useState<number>(0);
   const [paymentNote, setPaymentNote] = useState<string>('Final balance settlement via bank wire');
 
   // Filtered vehicles list based on active tab & filters
@@ -269,11 +271,11 @@ export const TransportManagementView: React.FC<TransportManagementViewProps> = (
       'Category',
       'Ownership',
       'Rental Company',
-      'Daily Rate (USD)',
+      'Daily Rate (ERN)',
       'Rental Days',
-      'Total Cost (USD)',
-      'Paid (USD)',
-      'Pending Balance (USD)',
+      'Total Cost (ERN)',
+      'Paid (ERN)',
+      'Pending Balance (ERN)',
       'Payment Status',
       'Capacity (Pax)',
       'Assigned Driver / Captain',
@@ -295,11 +297,11 @@ export const TransportManagementView: React.FC<TransportManagementViewProps> = (
       v.category || 'Vehicle / 4WD / Bus',
       v.ownershipType || 'Company Owned',
       v.rentalCompany || 'N/A',
-      v.rentalDailyRateUSD || '',
+      v.rentalDailyRateUSD == null ? '' : toERN(v.rentalDailyRateUSD, 'USD'),
       v.rentalDaysCount || '',
-      v.totalRentCostUSD || '',
-      v.totalRentPaidUSD || '',
-      v.totalRentPendingUSD || '',
+      v.totalRentCostUSD == null ? '' : toERN(v.totalRentCostUSD, 'USD'),
+      v.totalRentPaidUSD == null ? '' : toERN(v.totalRentPaidUSD, 'USD'),
+      v.totalRentPendingUSD == null ? '' : toERN(v.totalRentPendingUSD, 'USD'),
       v.rentalPaymentStatus || '',
       v.capacity ?? 0,
       v.assignedDriverName || v.captainName || 'Unassigned',
@@ -320,26 +322,29 @@ export const TransportManagementView: React.FC<TransportManagementViewProps> = (
     );
   };
 
+  const nakfa = (amount = 0) => toERN(amount, 'USD').toLocaleString();
+
   // Quick Payment Execution
   const handleOpenPaymentModal = (veh: Vehicle) => {
     setPaymentModalVehicle(veh);
-    setPaymentAmountUSD(veh.totalRentPendingUSD || Math.max(0, (veh.totalRentCostUSD || 0) - (veh.totalRentPaidUSD || 0)));
+    setPaymentAmountERN(toERN(veh.totalRentPendingUSD ?? Math.max(0, (veh.totalRentCostUSD || 0) - (veh.totalRentPaidUSD || 0)), 'USD'));
   };
 
   const handleExecutePayment = (e: React.FormEvent) => {
     e.preventDefault();
     if (!paymentModalVehicle) return;
 
-    const currentPaid = paymentModalVehicle.totalRentPaidUSD || 0;
-    const newPaid = currentPaid + paymentAmountUSD;
-    const totalCost = paymentModalVehicle.totalRentCostUSD || 0;
-    const newPending = Math.max(0, totalCost - newPaid);
+    const currentPaid = toERN(paymentModalVehicle.totalRentPaidUSD || 0, 'USD');
+    const totalCost = toERN(paymentModalVehicle.totalRentCostUSD || 0, 'USD');
+    if (paymentAmountERN <= 0 || paymentAmountERN > totalCost - currentPaid + 0.000001) return;
+    const newPaid = currentPaid + paymentAmountERN;
+    const newPending = Number(Math.max(0, totalCost - newPaid).toFixed(2));
     const newStatus: Vehicle['rentalPaymentStatus'] = newPending === 0 ? 'Paid' : 'Partial';
 
     const updatedVehicle: Vehicle = {
       ...paymentModalVehicle,
-      totalRentPaidUSD: newPaid,
-      totalRentPendingUSD: newPending,
+      totalRentPaidUSD: newPaid / ERN_PER_USD,
+      totalRentPendingUSD: newPending / ERN_PER_USD,
       rentalPaymentStatus: newStatus,
     };
 
@@ -354,8 +359,11 @@ export const TransportManagementView: React.FC<TransportManagementViewProps> = (
         category: 'Transport & Fleet',
         type: 'Expense',
         description: `Rental fee payment to ${paymentModalVehicle.rentalCompany} for ${paymentModalVehicle.name} (${paymentModalVehicle.plateNumber}) - ${paymentNote}`,
-        amountUSD: paymentAmountUSD,
-        amountNFA: paymentAmountUSD * 15,
+        amountUSD: toUSD(paymentAmountERN, 'ERN'),
+        amountNFA: paymentAmountERN,
+        currency: 'ERN',
+        originalAmount: paymentAmountERN,
+        exchangeRate: ERN_PER_USD,
         payerOrPayee: paymentModalVehicle.rentalCompany || 'Rental Provider',
         paymentMethod: 'Bank Wire',
         status: 'Completed',
@@ -470,7 +478,7 @@ export const TransportManagementView: React.FC<TransportManagementViewProps> = (
           <span>Rental Expense &amp; Fee Ledger</span>
           {totalRentalPendingUSD > 0 && (
             <span className="px-1.5 py-0.2 rounded-full bg-rose-500 text-white font-mono text-[10px]">
-              ${totalRentalPendingUSD.toLocaleString()} due
+              {nakfa(totalRentalPendingUSD)} due
             </span>
           )}
         </button>
@@ -778,8 +786,8 @@ export const TransportManagementView: React.FC<TransportManagementViewProps> = (
                 </div>
               </div>
               <div className="mt-2 text-2xl font-bold text-slate-900 font-mono">
-                ${totalRentalCommitmentUSD.toLocaleString()}{' '}
-                <span className="text-xs font-normal text-slate-500">USD</span>
+                {nakfa(totalRentalCommitmentUSD)}{' '}
+                <span className="text-xs font-normal text-slate-500">ERN</span>
               </div>
               <div className="text-[11px] text-slate-500 mt-1 font-medium">
                 Cumulative external lease obligations
@@ -797,8 +805,8 @@ export const TransportManagementView: React.FC<TransportManagementViewProps> = (
                 </div>
               </div>
               <div className="mt-2 text-2xl font-bold text-emerald-700 font-mono">
-                ${totalRentalPaidUSD.toLocaleString()}{' '}
-                <span className="text-xs font-normal text-slate-500">USD</span>
+                {nakfa(totalRentalPaidUSD)}{' '}
+                <span className="text-xs font-normal text-slate-500">ERN</span>
               </div>
               <div className="text-[11px] text-slate-500 mt-1 font-medium">
                 {fullySettledCount} asset(s) fully paid
@@ -816,8 +824,8 @@ export const TransportManagementView: React.FC<TransportManagementViewProps> = (
                 </div>
               </div>
               <div className="mt-2 text-2xl font-bold text-rose-700 font-mono">
-                ${totalRentalPendingUSD.toLocaleString()}{' '}
-                <span className="text-xs font-normal text-slate-500">USD</span>
+                {nakfa(totalRentalPendingUSD)}{' '}
+                <span className="text-xs font-normal text-slate-500">ERN</span>
               </div>
               <div className="text-[11px] text-slate-500 mt-1 font-medium">
                 {pendingSettlementCount} asset(s) awaiting fee settlement
@@ -923,19 +931,19 @@ export const TransportManagementView: React.FC<TransportManagementViewProps> = (
                         </td>
 
                         <td className="py-3.5 px-3.5 font-mono text-right font-bold text-emerald-700">
-                          {v.rentalDailyRateUSD != null ? `$${v.rentalDailyRateUSD} USD` : '—'}
+                          {v.rentalDailyRateUSD != null ? `${nakfa(v.rentalDailyRateUSD)} ERN` : '—'}
                         </td>
 
                         <td className="py-3.5 px-3.5 font-mono text-right font-bold text-slate-900">
-                          {v.totalRentCostUSD != null ? `$${v.totalRentCostUSD.toLocaleString()} USD` : '—'}
+                          {v.totalRentCostUSD != null ? `${nakfa(v.totalRentCostUSD)} ERN` : '—'}
                         </td>
 
                         <td className="py-3.5 px-3.5 font-mono text-right font-bold text-emerald-800">
-                          ${(v.totalRentPaidUSD || 0).toLocaleString()} USD
+                          {nakfa((v.totalRentPaidUSD || 0))} ERN
                         </td>
 
                         <td className="py-3.5 px-3.5 font-mono text-right font-bold text-rose-700">
-                          ${(v.totalRentPendingUSD || 0).toLocaleString()} USD
+                          {nakfa((v.totalRentPendingUSD || 0))} ERN
                         </td>
 
                         <td className="py-3.5 px-3.5 text-center">
@@ -962,7 +970,7 @@ export const TransportManagementView: React.FC<TransportManagementViewProps> = (
                             </button>
                           ) : (v.totalRentPendingUSD || 0) > 0 ? (
                             <span className="text-[11px] font-semibold text-slate-500 inline-flex items-center gap-1">
-                              ${(v.totalRentPendingUSD || 0).toLocaleString()} due
+                              {nakfa((v.totalRentPendingUSD || 0))} due
                             </span>
                           ) : (
                             <span className="text-[11px] font-semibold text-emerald-700 inline-flex items-center gap-1">
@@ -988,13 +996,13 @@ export const TransportManagementView: React.FC<TransportManagementViewProps> = (
                       Total Rental Ledger Summary:
                     </td>
                     <td className="py-3 px-3.5 text-right font-mono text-slate-900 text-xs">
-                      ${totalRentalCommitmentUSD.toLocaleString()} USD
+                      {nakfa(totalRentalCommitmentUSD)} ERN
                     </td>
                     <td className="py-3 px-3.5 text-right font-mono text-emerald-800 text-xs">
-                      ${totalRentalPaidUSD.toLocaleString()} USD
+                      {nakfa(totalRentalPaidUSD)} ERN
                     </td>
                     <td className="py-3 px-3.5 text-right font-mono text-rose-700 text-xs">
-                      ${totalRentalPendingUSD.toLocaleString()} USD
+                      {nakfa(totalRentalPendingUSD)} ERN
                     </td>
                     <td colSpan={2} />
                   </tr>
@@ -1074,7 +1082,7 @@ export const TransportManagementView: React.FC<TransportManagementViewProps> = (
                         <div className="flex items-center justify-between text-[11px] text-slate-500 pt-1">
                           <span>Items: {ltr.items.length} Asset(s)</span>
                           <span className="font-mono font-bold text-emerald-700">
-                            ${ltr.totalEstimatedCostUSD.toLocaleString()} USD
+                            {nakfa(ltr.totalEstimatedCostUSD)} ERN
                           </span>
                         </div>
                       </div>
@@ -1264,7 +1272,7 @@ export const TransportManagementView: React.FC<TransportManagementViewProps> = (
                               <Building2 className="w-3 h-3 text-amber-700" /> {v.rentalCompany}
                             </span>
                             <span className="text-[10px] text-slate-600 font-mono">
-                              Daily Rate: ${v.rentalDailyRateUSD || 120} USD | {v.rentalDaysCount || 7} Days
+                              Daily Rate: {nakfa(v.rentalDailyRateUSD ?? 120)} ERN | {v.rentalDaysCount || 7} Days
                             </span>
                           </div>
 
@@ -1370,7 +1378,7 @@ export const TransportManagementView: React.FC<TransportManagementViewProps> = (
                       <th className="py-3 px-3.5">Assigned Driver / Captain</th>
                       <th className="py-3 px-3.5 text-center">Status</th>
                       <th className="py-3 px-3.5 text-center">Capacity</th>
-                      <th className="py-3 px-3.5 text-right">Rent Cost (USD)</th>
+                      <th className="py-3 px-3.5 text-right">Rent Cost (ERN)</th>
                       <th className="py-3 px-3.5 text-right">Actions</th>
                     </tr>
                   </thead>
@@ -1417,7 +1425,7 @@ export const TransportManagementView: React.FC<TransportManagementViewProps> = (
                               <div>
                                 <span className="font-bold text-slate-800 block">{v.rentalCompany}</span>
                                 <span className="text-[10px] text-slate-500 font-mono">
-                                  ${v.rentalDailyRateUSD}/day
+                                  {nakfa(v.rentalDailyRateUSD)} ERN/day
                                 </span>
                               </div>
                             ) : (
@@ -1462,7 +1470,7 @@ export const TransportManagementView: React.FC<TransportManagementViewProps> = (
                           </td>
 
                           <td className="py-3 px-3.5 font-mono text-right font-bold text-slate-900">
-                            {isRented ? `$${(v.totalRentCostUSD || 0).toLocaleString()}` : '—'}
+                            {isRented ? `${nakfa(v.totalRentCostUSD)} ERN` : '—'}
                           </td>
 
                           <td className="py-3 px-3.5 text-right space-x-1 whitespace-nowrap">
@@ -1586,24 +1594,25 @@ export const TransportManagementView: React.FC<TransportManagementViewProps> = (
                   Asset: {paymentModalVehicle.name} ({paymentModalVehicle.plateNumber})
                 </p>
                 <div className="flex items-center justify-between text-xs mt-2 pt-2 border-t border-amber-200 font-mono">
-                  <span>Total Cost: ${paymentModalVehicle.totalRentCostUSD} USD</span>
+                  <span>Total Cost: {nakfa(paymentModalVehicle.totalRentCostUSD)} ERN</span>
                   <span className="font-bold text-rose-700">
-                    Pending: ${paymentModalVehicle.totalRentPendingUSD} USD
+                    Pending: {nakfa(paymentModalVehicle.totalRentPendingUSD)} ERN
                   </span>
                 </div>
               </div>
 
               <div>
                 <label className="block font-semibold text-slate-700 mb-1">
-                  Payment Amount to Settle (USD) *
+                  Payment Amount to Settle (ERN) *
                 </label>
                 <input
                   type="number"
                   required
-                  min={1}
-                  max={paymentModalVehicle.totalRentPendingUSD || 10000}
-                  value={paymentAmountUSD}
-                  onChange={(e) => setPaymentAmountUSD(Number(e.target.value))}
+                  min={0.01}
+                  step={0.01}
+                  max={toERN(paymentModalVehicle.totalRentPendingUSD ?? 0, 'USD')}
+                  value={paymentAmountERN}
+                  onChange={(e) => setPaymentAmountERN(Number(e.target.value))}
                   className="w-full p-2.5 rounded-lg border border-slate-300 font-mono font-bold text-emerald-700 text-sm"
                 />
               </div>

@@ -176,7 +176,7 @@ export function resolveLineMandatoryCurrency(
 ): 'ERN' | 'USD' {
   if (category === 'sea_tax' || category === 'visa_fee') return 'USD';
   if (category === 'hotel') {
-    return getHotelCurrency(exp.hotelId || exp.hotelName);
+    return getHotelCurrency(exp.hotelId, exp.hotelName);
   }
   return 'ERN';
 }
@@ -251,7 +251,7 @@ export function buildDefaultCostLines(
     if (meta.category === 'hotel') {
       const baseHotelUSD = Number(exp.totalHotelUSD) || 0;
       expectedNative = mandatoryCurrency === 'USD' ? baseHotelUSD : Math.round(baseHotelUSD * 15);
-      notes = isAsmaraPalaceHotel(exp.hotelId || exp.hotelName)
+      notes = isAsmaraPalaceHotel(exp.hotelId, exp.hotelName)
         ? `${exp.hotelName || 'Hotel Asmara Palace'} (USD settlement required)`
         : `${exp.hotelName || 'Local partner hotel'} (Settled in ERN Nakfa)`;
     } else if (meta.category === 'vehicle_rental') {

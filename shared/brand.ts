@@ -54,13 +54,14 @@ export const BRAND = {
  * can update the working rate in a single place.
  */
 export const ERN_PER_USD = 15;
+export const ERN_PER_EUR = 17;
 
 /**
  * The public website quotes every package in euros while the ledger works in
  * USD. Catalogue prices are stored in USD and converted back for display at
  * this working rate, so the figure shown to a guest matches eritreavisit.com.
  */
-export const USD_PER_EUR = 1.08;
+export const USD_PER_EUR = ERN_PER_EUR / ERN_PER_USD;
 
 export const eurToUsd = (eur: number) => Math.round(eur * USD_PER_EUR);
 export const usdToEur = (usd: number) => Math.round(usd / USD_PER_EUR);

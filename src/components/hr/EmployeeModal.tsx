@@ -1,3 +1,5 @@
+import { ERN_PER_USD } from "../../../shared/brand";
+import { toERN } from "../../lib/currencyRules";
 import React, { useState } from 'react';
 import {
   X,
@@ -73,7 +75,7 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
     setDepartmentId(employee.departmentId || '');
     setStatus(employee.status || 'Active');
     setSalaryTier(employee.salaryTier || 'Tier 3 - Associate');
-    setSalaryAmount(employee.salaryAmount ?? 0);
+    setSalaryAmount(toERN(employee.salaryAmount ?? 0, 'USD'));
     setIsEditing(true);
   };
 
@@ -90,7 +92,7 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
       departmentName: dept?.name || employee.departmentName || '',
       status,
       salaryTier,
-      salaryAmount: Number(salaryAmount) || 0,
+      salaryAmount: (Number(salaryAmount) || 0) / ERN_PER_USD,
     });
     setIsEditing(false);
   };
@@ -296,7 +298,7 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
                   </select>
                 </div>
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Monthly Salary (USD)</label>
+                  <label className="block font-semibold text-slate-700 mb-1">Monthly Salary (ERN)</label>
                   <input
                     type="number"
                     min={0}
@@ -338,7 +340,7 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
                 <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 shadow-xs">
                   <div className="text-[10px] text-slate-500 uppercase tracking-widest font-mono font-semibold">Salary Tier</div>
                   <div className="text-xs font-bold text-slate-900 mt-1 truncate">{employee.salaryTier}</div>
-                  <div className="text-xs text-amber-800 font-mono font-bold mt-0.5">${employee.salaryAmount}/mo</div>
+                  <div className="text-xs text-amber-800 font-mono font-bold mt-0.5">{toERN(employee.salaryAmount, 'USD').toLocaleString()} ERN/mo</div>
                 </div>
                 <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 shadow-xs">
                   <div className="text-[10px] text-slate-500 uppercase tracking-widest font-mono font-semibold">Certifications</div>

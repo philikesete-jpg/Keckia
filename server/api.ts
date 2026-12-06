@@ -2,6 +2,7 @@
  * The whole HTTP API for the suite, shared by deployed functions and Netlify
  * Dev. Both environments therefore enforce exactly the same rules.
  */
+import { airClub } from "./airClub.ts";
 import { tripDesk } from "./tripDesk.ts";
 import { handleMessaging } from "./messaging.ts";
 import { createHash, createHmac, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
@@ -3712,6 +3713,7 @@ async function route(req: ApiRequest): Promise<ApiResponse> {
   if (user.mustChangePassword) return fail(403, "Change your password before continuing.");
 
   if (head === "trip-desk") return tripDesk(req, rest[0], user);
+  if (head === "air-club") return airClub(req, user);
 
   if (head === "messaging") {
     if (!ROLES[user.role].view.includes("messages")) return fail(403, "Messaging is unavailable for your role.");

@@ -1,3 +1,4 @@
+import { ERN_PER_USD } from "../../../shared/brand";
 import React, { useState } from 'react';
 import {
   PieChart,
@@ -60,10 +61,10 @@ export const ExpenseChartsAnalytics: React.FC<ExpenseChartsAnalyticsProps> = ({
   onSelectCategory,
   selectedCategory = 'all',
 }) => {
-  const [currencyMode, setCurrencyMode] = useState<'USD' | 'ERN'>('USD');
+  const [currencyMode, setCurrencyMode] = useState<'USD' | 'ERN'>('ERN');
   const [chartView, setChartView] = useState<'distribution' | 'comparison' | 'timeline'>('distribution');
 
-  const exchangeRate = 15; // 1 USD = 15 ERN
+  const exchangeRate = ERN_PER_USD;
   const formatAmount = (valUSD: number) => {
     if (currencyMode === 'ERN') {
       return `${(valUSD * exchangeRate).toLocaleString()} ERN`;

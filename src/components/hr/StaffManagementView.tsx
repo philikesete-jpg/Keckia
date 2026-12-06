@@ -1,3 +1,4 @@
+import { toERN } from "../../lib/currencyRules";
 import React, { useState } from 'react';
 import {
   Users2,
@@ -85,7 +86,7 @@ export const StaffManagementView: React.FC<StaffManagementViewProps> = ({
       'Phone',
       'Base Location',
       'Hire Date',
-      'Salary (USD)',
+      'Salary (ERN)',
       'Salary Tier',
       'Languages',
       'Specialties / Certifications',
@@ -102,7 +103,7 @@ export const StaffManagementView: React.FC<StaffManagementViewProps> = ({
       emp?.phone || '',
       emp?.departmentName || '',
       emp?.hireDate || '',
-      emp?.salaryAmount ?? 0,
+      toERN(emp?.salaryAmount ?? 0, 'USD'),
       emp?.salaryTier || '',
       (emp?.languages || []).join('; '),
       (emp?.specialties || []).join('; '),
@@ -139,7 +140,7 @@ export const StaffManagementView: React.FC<StaffManagementViewProps> = ({
               Monthly Payroll
             </span>
             <p className="text-base font-bold text-slate-900 font-mono">
-              ${totalPayroll.toLocaleString()} USD
+              {toERN(totalPayroll, 'USD').toLocaleString()} ERN
             </p>
           </div>
           <button
@@ -412,7 +413,7 @@ export const StaffManagementView: React.FC<StaffManagementViewProps> = ({
                     <div className="flex items-center justify-between">
                       <span className="text-slate-500">Salary Tier:</span>
                       <span className="font-mono text-slate-700 font-medium">
-                        {(emp?.salaryTier || 'Tier 3 - Associate').split(' - ')[0]} (${emp?.salaryAmount ?? 0})
+                        {(emp?.salaryTier || 'Tier 3 - Associate').split(' - ')[0]} ({toERN(emp?.salaryAmount ?? 0, 'USD').toLocaleString()} ERN)
                       </span>
                     </div>
                     <div className="flex items-center justify-between">
@@ -520,7 +521,7 @@ export const StaffManagementView: React.FC<StaffManagementViewProps> = ({
                         </span>
                       </td>
                       <td className="py-3.5 px-5 font-mono text-slate-700 font-medium">
-                        {(emp?.salaryTier || 'Tier 3 - Associate').split(' - ')[0]} (${emp?.salaryAmount ?? 0})
+                        {(emp?.salaryTier || 'Tier 3 - Associate').split(' - ')[0]} ({toERN(emp?.salaryAmount ?? 0, 'USD').toLocaleString()} ERN)
                       </td>
                       <td className="py-3.5 px-5 font-semibold text-amber-800">
                         ⭐ {emp?.rating ?? 5.0}

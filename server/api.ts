@@ -5,6 +5,7 @@
 import { airClub } from "./airClub.ts";
 import { tripDesk } from "./tripDesk.ts";
 import { handleMessaging } from "./messaging.ts";
+import { isDeepStrictEqual } from "node:util";
 import { createHash, createHmac, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import { and, desc, eq, inArray, or, sql } from "drizzle-orm";
 import { GoogleGenAI, Type } from "@google/genai";
@@ -3713,6 +3714,79 @@ async function route(req: ApiRequest): Promise<ApiResponse> {
   if (user.mustChangePassword) return fail(403, "Change your password before continuing.");
 
   if (head === "trip-desk") return tripDesk(req, rest[0], user);
+  if (head === "tour-readiness" && req.method === "PATCH") {
+    if (user.role !== "TOUR_OPS" && user.role !== "OPERATIONS")
+      return fail(403, "Tour operations access is required.");
+
+    const id = rest[0];
+    const payload = req.body;
+    if (!id || !payload || typeof payload !== "object")
+      return fail(400, "Select an existing inquiry.");
+    const { owner, followUp, arrival, departure, checklist } = payload;
+    const isDate = (value: unknown) => typeof value === "string"
+      && (value === "" || (/^\d{4}-\d{2}-\d{2}$/.test(value)
+        && Number.isFinite(Date.parse(value))
+        && new Date(value).toISOString().slice(0, 10) === value));
+    if (typeof owner !== "string" || owner.length > 150 || !isDate(followUp)
+      || !isDate(arrival) || !isDate(departure) || (arrival && departure && departure < arrival)
+      || !checklist?.services || typeof checklist.services !== "object" || Array.isArray(checklist.services))
+      return fail(400, "Enter valid dates, owner and checklist details.");
+
+    const services: Record<string, { state: string; detail: string }> = {};
+    for (const [key, entry] of Object.entries(checklist.services) as [string, any][]) {
+      if (!["hotel", "guide", "driver", "vehicle", "island", "visa", "permit", "transfer"].includes(key)
+        || !["Pending", "Requested", "Confirmed", "Not needed"].includes(entry?.state)
+        || typeof entry?.detail !== "string" || entry.detail.length > 2000
+        || (entry.state === "Confirmed" && !entry.detail.trim()))
+        return fail(400, "Each confirmed service needs a reference or assignment.");
+      services[key] = { state: entry.state, detail: entry.detail.trim() };
+    }
+    let islandPlan;
+    if (checklist.islandPlan !== undefined) {
+      const plan = checklist.islandPlan;
+      if (!plan || !isDate(plan.departure) || !isDate(plan.returnDate)
+        || ![plan.boats, plan.passengers].every(value => typeof value === "string" && /^\d{0,3}$/.test(value)))
+        return fail(400, "Enter valid sailing dates and passenger and boat counts.");
+      islandPlan = { departure: plan.departure, returnDate: plan.returnDate, boats: plan.boats, passengers: plan.passengers };
+    }
+    if (services.island?.state === "Confirmed" && (!islandPlan?.departure || !islandPlan.returnDate
+      || islandPlan.departure > islandPlan.returnDate || (arrival && islandPlan.departure < arrival)
+      || (departure && islandPlan.returnDate > departure)
+      || ![1, 2, 3].includes(Number(islandPlan.boats))
+      || Number(islandPlan.passengers) < 1 || Number(islandPlan.passengers) > 8 * Number(islandPlan.boats)))
+      return fail(400, "Confirmed sailings need valid dates and sufficient seats.");
+
+    const db = await getDb();
+    const key = and(eq(records.collection, "websiteEnquiries"), eq(records.id, id));
+    const [row] = await db.select().from(records).where(key).limit(1);
+    if (!row) return fail(404, "Inquiry unavailable.");
+    if (row.data.status === "Closed" || ["Completed", "Cancelled"].includes(row.data.operationalBookingStatus))
+      return fail(409, "This inquiry is closed.");
+
+    const prior = row.data.tourChecklist ?? {};
+    const previousOps = [row.data.assignedAgent || row.data.assignedTo || "", row.data.nextFollowUpDate || "",
+      row.data.expectedTravelDate || row.data.preferredDate || "", row.data.expectedReturnDate || "",
+      prior.services ?? {}, prior.islandPlan ?? null];
+    if (!isDeepStrictEqual(payload.previousOps, previousOps))
+      return fail(409, "The inquiry changed. Reopen it before saving.");
+    const changes = {
+      assignedAgent: owner.trim(),
+      nextFollowUpDate: followUp || null,
+      expectedTravelDate: arrival || null,
+      expectedReturnDate: departure || null,
+      tourChecklist: { ...prior, services, islandPlan },
+    };
+    // Compare the stored JSON value in SQL to avoid replacing a concurrent sales or operations update.
+    const [updated] = await db.update(records)
+      .set({ data: { ...row.data, ...changes }, updatedBy: user.username, updatedAt: sql`now()` })
+      .where(and(key, sql`${records.data} = ${JSON.stringify(row.data)}::jsonb`))
+      .returning({ id: records.id });
+    if (!updated) return fail(409, "The inquiry changed. Reopen it before saving.");
+    await audit({ actor: user.username, actorRole: user.role, action: "update",
+      collection: "websiteEnquiries", recordId: id, summary: "Updated tour readiness checklist." });
+    return ok({ id });
+  }
+
   if (head === "air-club") return airClub(req, user);
 
   if (head === "messaging") {

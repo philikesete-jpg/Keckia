@@ -3745,9 +3745,10 @@ async function route(req: ApiRequest): Promise<ApiResponse> {
     if (checklist.islandPlan !== undefined) {
       const plan = checklist.islandPlan;
       if (!plan || !isDate(plan.departure) || !isDate(plan.returnDate)
+        || (plan.sailingCode !== undefined && (typeof plan.sailingCode !== 'string' || plan.sailingCode.length > 40))
         || ![plan.boats, plan.passengers].every(value => typeof value === "string" && /^\d{0,3}$/.test(value)))
         return fail(400, "Enter valid sailing dates and passenger and boat counts.");
-      islandPlan = { departure: plan.departure, returnDate: plan.returnDate, boats: plan.boats, passengers: plan.passengers };
+      islandPlan = { departure: plan.departure, returnDate: plan.returnDate, boats: plan.boats, passengers: plan.passengers, sailingCode: plan.sailingCode?.trim().toUpperCase() || undefined };
     }
     if (services.island?.state === "Confirmed" && (!islandPlan?.departure || !islandPlan.returnDate
       || islandPlan.departure > islandPlan.returnDate || (arrival && islandPlan.departure < arrival)

@@ -61,6 +61,26 @@ export interface ApiResponse {
   headers?: Record<string, string>;
 }
 
+/**
+ * Read a Cookie header. A value that is not valid percent-encoding (often set
+ * by some other script on the domain) is kept as it is: throwing here would
+ * fail every API call that browser makes.
+ */
+export function parseCookies(header: string | null | undefined): Record<string, string> {
+  const cookies: Record<string, string> = {};
+  for (const part of (header ?? "").split(";")) {
+    const [name, ...value] = part.trim().split("=");
+    if (!name) continue;
+    const raw = value.join("=");
+    try {
+      cookies[name] = decodeURIComponent(raw);
+    } catch {
+      cookies[name] = raw;
+    }
+  }
+  return cookies;
+}
+
 const ok = (body: any, extra: Partial<ApiResponse> = {}): ApiResponse => ({ status: 200, body, ...extra });
 const fail = (status: number, error: string): ApiResponse => ({ status, body: { error } });
 
@@ -133,6 +153,19 @@ async function activateOwner(identifier: string, password: string) {
   } else if (owner.active === 1 && owner.role === "CEO" && verifyPassword(SEED_USERS[0].password, owner.passwordHash)) {
     await db.update(users).set(update).where(and(eq(users.id, owner.id), eq(users.passwordHash, owner.passwordHash)));
   }
+}
+
+/** Why a username or email cannot be used, or null when both are free. */
+async function accountConflict(username: string, email: string, exceptId = 0): Promise<string | null> {
+  const db = await getDb();
+  const name = username.trim().toLowerCase();
+  const mail = email.trim().toLowerCase();
+  const rows = await db.select({ id: users.id, username: users.username, email: users.email }).from(users)
+    .where(sql`lower(${users.username}) = ${name} OR lower(${users.email}) = ${mail}`);
+  const others = rows.filter((row: any) => row.id !== exceptId);
+  if (name && others.some((row: any) => row.username.toLowerCase() === name)) return "That username is already in use.";
+  if (mail && others.some((row: any) => row.email?.toLowerCase() === mail)) return "That email address is already in use.";
+  return null;
 }
 
 function sessionDigest(token: string) {
@@ -2739,6 +2772,15 @@ const MANAGED_COLLECTIONS = COLLECTIONS.filter(
   (c) => c !== "systemSettings" && c !== "notifications",
 );
 
+/**
+ * Everything a restore may write. The last four are kept outside COLLECTIONS
+ * because no screen syncs them directly, but a backup contains them, so a
+ * restore has to put them back.
+ */
+const RESTORABLE_COLLECTIONS = [
+  ...COLLECTIONS, "itineraryPackets", "itineraryFiledTrips", "airClubLedger", "aiProviderAccounts",
+];
+
 const BACKUP_FORMAT_VERSION = 2;
 
 function requireAdmin(user: SessionUser): ApiResponse | null {
@@ -2751,6 +2793,7 @@ async function bulkWrite(
   user: SessionUser,
   collection: string,
   rows: any[],
+  restoreOwner = false,
 ): Promise<{ written: number; skipped: number; errors: string[] }> {
   const db = await getDb();
   let written = 0;
@@ -2776,7 +2819,10 @@ async function bulkWrite(
         })
         .onConflictDoUpdate({
           target: [records.collection, records.id],
-          set: { data: { ...data, id }, updatedBy: user.username, updatedAt: sql`now()` },
+          set: {
+            data: { ...data, id }, updatedBy: user.username, updatedAt: sql`now()`,
+            ...(restoreOwner && _createdBy ? { createdBy: String(_createdBy) } : {}),
+          },
         });
       written++;
     } catch (error: any) {
@@ -3426,18 +3472,40 @@ async function handleAdmin(user: SessionUser, req: ApiRequest, rest: string[]): 
       return fail(400, "That file is not an EritreaVisit backup — it has no collections.");
     }
     const replace = req.body?.mode === "replace";
-
-    if (replace) await db.delete(records);
+    const restorable = (Object.entries(payload) as [string, unknown][]).filter(
+      (entry): entry is [string, any[]] =>
+        RESTORABLE_COLLECTIONS.includes(entry[0]) && Array.isArray(entry[1]) && entry[1].some((row) => row?.id),
+    );
+    if (restorable.length === 0) return fail(400, "That backup contains no records, so nothing was changed.");
 
     let written = 0;
     let skipped = 0;
     const perCollection: Record<string, number> = {};
-    for (const [collection, rows] of Object.entries(payload)) {
-      if (![...COLLECTIONS, "itineraryPackets", "itineraryFiledTrips"].includes(collection) || !Array.isArray(rows)) continue;
-      const result = await bulkWrite(user, collection, rows as any[]);
+    for (const [collection, rows] of restorable) {
+      const result = await bulkWrite(user, collection, rows, replace);
       written += result.written;
       skipped += result.skipped;
       perCollection[collection] = result.written;
+    }
+
+    // Older rows go only after the backup is safely written, so an interrupted
+    // restore never leaves an empty workspace. Collections a backup leaves out,
+    // such as private staff messages, are not touched.
+    if (replace) {
+      const keep = new Map(restorable.map(([name, rows]) => [name, new Set(rows.map((row) => String(row?.id ?? "")))]));
+      const stored = await db.select({ id: records.id, collection: records.collection }).from(records)
+        .where(inArray(records.collection, RESTORABLE_COLLECTIONS));
+      const stale = new Map<string, string[]>();
+      for (const row of stored) {
+        if (keep.get(row.collection)?.has(row.id)) continue;
+        stale.set(row.collection, [...(stale.get(row.collection) ?? []), row.id]);
+      }
+      for (const [collection, ids] of stale) {
+        for (let i = 0; i < ids.length; i += 1000) {
+          await db.delete(records)
+            .where(and(eq(records.collection, collection), inArray(records.id, ids.slice(i, i + 1000))));
+        }
+      }
     }
 
     await audit({
@@ -4360,6 +4428,8 @@ Return JSON:
       if (!username || !fullName || !role || !password) return fail(400, "Username, name, role and password are required.");
       if (!isRoleKey(role)) return fail(400, "Unknown role.");
       if (!allowedPassword(String(password))) return fail(400, "The password must be at least 8 characters.");
+      const taken = await accountConflict(String(username), email ? String(email) : "");
+      if (taken) return fail(409, taken);
       await db.insert(users).values({
         username: String(username).trim().toLowerCase(),
         email: email ? String(email).trim().toLowerCase() : null,
@@ -4379,16 +4449,25 @@ Return JSON:
     const targetId = Number(rest[0]);
     if (req.method === "PATCH" && targetId) {
       const patch: Record<string, unknown> = {};
+      if (targetId === user.id) {
+        if (req.body?.active !== undefined && !req.body.active) return fail(400, "You cannot deactivate your own account.");
+        if (req.body?.role && req.body.role !== user.role) return fail(400, "You cannot change your own role.");
+      }
       if (req.body?.fullName) patch.fullName = String(req.body.fullName);
       if (req.body?.email !== undefined) patch.email = req.body.email ? String(req.body.email).toLowerCase() : null;
       if (req.body?.role && isRoleKey(req.body.role)) patch.role = req.body.role;
       if (req.body?.active !== undefined) patch.active = req.body.active ? 1 : 0;
+      if (patch.email) {
+        const taken = await accountConflict("", String(patch.email), targetId);
+        if (taken) return fail(409, taken);
+      }
       if (req.body?.password) {
         if (!allowedPassword(String(req.body.password))) return fail(400, "The password must be at least 8 characters.");
         patch.passwordHash = hashPassword(String(req.body.password));
         patch.mustChangePassword = req.body.mustChangePassword ? 1 : 0;
         await db.delete(sessions).where(eq(sessions.userId, targetId));
       }
+      if (Object.keys(patch).length === 0) return fail(400, "There was nothing to change.");
       await db.update(users).set(patch).where(eq(users.id, targetId));
       await audit({
         actor: user.username, actorRole: user.role, action: "update", collection: "accounts",

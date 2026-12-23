@@ -14,6 +14,8 @@ import {
   canDeleteRecord,
   isAdmin,
   canWrite,
+  canWriteCollection,
+  COLLECTION_MODULE,
   ROLES,
   type RoleKey,
 } from "../../shared/roles";
@@ -162,6 +164,8 @@ export const WorkspaceProvider: React.FC<{
   roleRef.current = user.role;
   /** Something changed while the worker was busy; look again when it finishes. */
   const againRef = useRef(false);
+  /** The message on screen is about an unreachable server, so a later save clears it. */
+  const offlineRef = useRef(false);
   /** A scheduled retry after a connection failure. */
   const retryRef = useRef<number | null>(null);
 
@@ -179,6 +183,21 @@ export const WorkspaceProvider: React.FC<{
     if (pending.length === 0) {
       setStatus((s) => (s === "saving" ? "idle" : s));
       return;
+    }
+
+    // Saving one thing often updates a neighbouring module as well: adding a
+    // client drafts a visa letter, booking a hotel posts to the ledger. When
+    // this role has no access to the neighbour, skip that part quietly rather
+    // than report the user's own, successful save as refused.
+    const mayWrite = (name: string) => canWriteCollection(roleRef.current, name);
+    const sideEffects = pending.filter(([name]) => !mayWrite(name)).map(([name]) => name);
+    if (sideEffects.length > 0 && pending.some(([name]) => mayWrite(name) && COLLECTION_MODULE[name] !== "dashboard")) {
+      setCollections((prev) => {
+        const restored = { ...prev };
+        for (const name of sideEffects) restored[name] = syncedRef.current[name] ?? [];
+        return restored;
+      });
+      return; // The state change above schedules the save of what remains.
     }
 
     // The server refuses an edit or a deletion from anyone but the
@@ -221,12 +240,17 @@ export const WorkspaceProvider: React.FC<{
           );
 
           if (result.rejected?.length) {
+            offlineRef.current = false;
             setLastError(result.rejected[0].reason);
             setStatus("error");
             // The server refused part of this batch, so its copy is the truth.
             await reloadCollection(name);
           } else {
             syncedRef.current = { ...syncedRef.current, [name]: attempted };
+            if (offlineRef.current) {
+              offlineRef.current = false;
+              setLastError(null);
+            }
           }
         } catch (error) {
           const apiError = error instanceof ApiError ? error : null;
@@ -244,6 +268,7 @@ export const WorkspaceProvider: React.FC<{
           // the queue so it goes out when the network comes back. Anything the
           // server actively refused is rolled back to what is stored.
           const transient = apiError ? apiError.status === 0 || apiError.status >= 500 : true;
+          offlineRef.current = transient;
           if (!transient) {
             setCollections((prev) => ({ ...prev, [name]: syncedRef.current[name] ?? [] }));
           } else if (retryRef.current === null) {

@@ -5,7 +5,7 @@
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { extname, join, normalize } from "node:path";
-import { handleApi, type ApiRequest } from "../server/api.js";
+import { handleApi, parseCookies, type ApiRequest } from "../server/api.js";
 
 const ROOT = new URL("../dist/", import.meta.url).pathname;
 const TYPES: Record<string, string> = {
@@ -21,11 +21,7 @@ createServer(async (req, res) => {
     for await (const chunk of req) chunks.push(chunk as Buffer);
     const raw = Buffer.concat(chunks).toString();
 
-    const cookies: Record<string, string> = {};
-    for (const part of (req.headers.cookie ?? "").split(";")) {
-      const [name, ...value] = part.trim().split("=");
-      if (name) cookies[name] = decodeURIComponent(value.join("="));
-    }
+    const cookies = parseCookies(req.headers.cookie);
 
     const request: ApiRequest = {
       method: req.method ?? "GET",

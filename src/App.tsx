@@ -45,7 +45,7 @@ import {
 import { TouristExpedition } from './components/packages/AddTouristExpeditionModal';
 import { useCollection, useWorkspace } from './lib/workspace';
 import { api, setAuthToken } from './lib/api';
-import { ROLES, canView, canWrite, ADMIN_ONLY_EDIT_MESSAGE } from '../shared/roles';
+import { ROLES, canEditRecord, canView, canWrite, ADMIN_ONLY_EDIT_MESSAGE } from '../shared/roles';
 import { BRAND } from '../shared/brand';
 
 // Layout
@@ -1941,6 +1941,10 @@ export default function App() {
           : t
       )
     );
+    // The ticket update above is refused (with a message) for a role that may
+    // not amend saved tickets. Posting the income anyway would leave the ledger
+    // ahead of the ticket, and count it again on every retry.
+    if (!canEditRecord(role, 'tickets')) return;
 
     const txn: FinancialTransaction = {
       id: `txn-tkt-${Date.now()}`,

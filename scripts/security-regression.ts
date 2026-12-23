@@ -1,3 +1,7 @@
+// Isolated test database: remove connection configuration before the app connects.
+for (const key of Object.keys(process.env)) {
+  if (/^(SQL_|NETLIFY|DATABASE_URL$|NEON_DATABASE_URL$|POSTGRES_URL)/.test(key)) delete process.env[key];
+}
 import {
   handleApi,
   verifyPassword,
@@ -6,7 +10,8 @@ import {
   SESSION_COOKIE,
   type ApiRequest,
 } from "../server/api.ts";
-import { checkDatabase } from "../db/index.ts";
+import { checkDatabase, getDb } from "../db/index.ts";
+import { users } from "../db/schema.ts";
 
 let passed = 0;
 let failed = 0;
@@ -29,7 +34,17 @@ const call = (
   cookies: Record<string, string> = {},
 ) => handleApi({ method, path, query: {}, body, cookies } as ApiRequest);
 
+const ADMIN_PASSWORD = "Regression-Admin-1";
+const AGENT_PASSWORD = "Regression-Agent-1";
+
 async function runRegressionTests() {
+  const dbHealth = await checkDatabase();
+  if (!dbHealth.isTemporary) throw new Error("Refusing to run against a persistent database.");
+  await (await getDb()).insert(users).values([
+    { username: "admin", fullName: "Test Admin", role: "CEO", passwordHash: hashPassword(ADMIN_PASSWORD) },
+    { username: "agent1", fullName: "Test Agent", role: "AGENT", passwordHash: hashPassword(AGENT_PASSWORD) },
+  ]);
+
   console.log("\n=== 1. PASSWORD VERIFICATION UNIT TESTS ===");
 
   // Create hash for user A
@@ -68,49 +83,20 @@ async function runRegressionTests() {
   // Authenticate as a regular agent (non-admin)
   const agentLogin = await call("POST", "auth/login", {
     username: "agent1",
-    password: "Agent1@2026!",
+    password: AGENT_PASSWORD,
   });
-  // If agent1 had mustChangePassword, they can log in
-  const agentCookie = agentLogin.cookie ? { [SESSION_COOKIE]: agentLogin.cookie.value } : {};
-
-  if (agentLogin.status === 200 && agentCookie[SESSION_COOKIE]) {
-    const agentReset = await call(
-      "POST",
-      "auth/reset-password",
-      { username: "admin", newPassword: "HackedAdminPass123!" },
-      agentCookie
-    );
-    assert(
-      "Non-admin (AGENT) user cannot reset password (returns 403)",
-      agentReset.status === 403,
-      agentReset.body
-    );
-  } else {
-    // If agent1's password was changed in earlier tests, login with AgentPass!2026
-    const agentLogin2 = await call("POST", "auth/login", {
-      username: "agent1",
-      password: "AgentPass!2026",
-    });
-    const agentCookie2 = agentLogin2.cookie ? { [SESSION_COOKIE]: agentLogin2.cookie.value } : {};
-    const agentReset = await call(
-      "POST",
-      "auth/reset-password",
-      { username: "admin", newPassword: "HackedAdminPass123!" },
-      agentCookie2
-    );
-    assert(
-      "Non-admin (AGENT) user cannot reset password (returns 403)",
-      agentReset.status === 403,
-      agentReset.body
-    );
-  }
+  assert("Agent can sign in", agentLogin.status === 200);
+  const agentReset = await call(
+    "POST",
+    "auth/reset-password",
+    { username: "admin", newPassword: "HackedAdminPass123!" },
+    { [SESSION_COOKIE]: agentLogin.cookie!.value }
+  );
+  assert("Non-admin (AGENT) user cannot reset password (returns 403)", agentReset.status === 403, agentReset.body);
 
   console.log("\n=== 4. CHANGE-PASSWORD CURRENT PASSWORD VERIFICATION ===");
   // Sign in as admin
-  let adminLogin = await call("POST", "auth/login", { username: "admin", password: "Admin@2026!" });
-  if (adminLogin.status !== 200) {
-    adminLogin = await call("POST", "auth/login", { username: "admin", password: "Str0ngPass!2026" });
-  }
+  const adminLogin = await call("POST", "auth/login", { username: "admin", password: ADMIN_PASSWORD });
   assert("Admin can sign in", adminLogin.status === 200);
   const adminCookie = { [SESSION_COOKIE]: adminLogin.cookie!.value };
 
@@ -167,34 +153,17 @@ async function runRegressionTests() {
   assert("Medical notes is EMPTY (no fake clearance)", ocrData.medicalNotes === "");
   assert("Confidence score is 0 (not fake 98%)", ocrData.confidenceScore === 0);
 
-  console.log("\n=== 7. CLOUD SQL DURABLE PERSISTENCE VERIFICATION ===");
-  const dbHealth = await checkDatabase();
-  assert("Cloud SQL is connected", dbHealth.connected === true);
-  assert("Cloud SQL is persistent", dbHealth.isPersistent === true);
-  assert("Storage is NOT temporary PGlite", dbHealth.isTemporary === false);
-  assert(
-    "Driver identifies Cloud SQL europe-west2",
-    dbHealth.driver.includes("Cloud SQL") && dbHealth.driver.includes("europe-west2"),
-    dbHealth.driver
-  );
-
-  console.log("\n=== 8. GOOGLE SIGN-IN REMOVAL & OWNER ACCESS CONTROL ===");
+  console.log("\n=== 7. GOOGLE SIGN-IN REMOVAL & OWNER ACCESS CONTROL ===");
   // Google/Firebase login endpoint must be disabled
   const firebaseLoginDisabled = await call("POST", "auth/firebase-login", {});
   assert("Firebase Google login endpoint is disabled (returns 404)", firebaseLoginDisabled.status === 404, firebaseLoginDisabled.body);
 
-  // Persistent Cloud SQL blocks default seed logins
-  if (dbHealth.isPersistent) {
-    const seedLoginAttempt = await call("POST", "auth/login", {
-      username: "admin",
-      password: "Admin@2026!",
-    });
-    assert(
-      "Default seed login is blocked in persistent Cloud SQL",
-      seedLoginAttempt.status === 401 && String(seedLoginAttempt.body?.error || "").includes("disabled in persistent operations"),
-      seedLoginAttempt.body
-    );
-  }
+  // A published starter password never works, even if it is what is stored.
+  await (await getDb()).insert(users).values({
+    username: "legacy", fullName: "Legacy", role: "CEO", passwordHash: hashPassword(SEED_USERS[0].password),
+  });
+  const seedLogin = await call("POST", "auth/login", { username: "legacy", password: SEED_USERS[0].password });
+  assert("Published starter password is refused", seedLogin.status === 401, seedLogin.body);
 
   console.log(`\n===========================================`);
   console.log(`REGRESSION RESULTS: ${passed} passed, ${failed} failed`);

@@ -1,5 +1,5 @@
 import type { Config, Context } from "@netlify/functions";
-import { handleApi, type ApiRequest } from "../../server/api.ts";
+import { handleApi, parseCookies, type ApiRequest } from "../../server/api.ts";
 
 /**
  * Production entry point. Everything under /api/* is routed here and handed to
@@ -17,12 +17,7 @@ export default async (req: Request, context: Context) => {
     try { body = JSON.parse(rawBody); } catch { body = {}; }
   }
 
-  const cookies: Record<string, string> = {};
-  const cookieHeader = req.headers.get("cookie") || "";
-  for (const part of cookieHeader.split(";")) {
-    const [name, ...value] = part.trim().split("=");
-    if (name) cookies[name] = decodeURIComponent(value.join("="));
-  }
+  const cookies = parseCookies(req.headers.get("cookie"));
 
   const apiRequest: ApiRequest = {
     method: req.method,

@@ -8,14 +8,21 @@
  *
  *   NETLIFY_DB_DRIVER=server NETLIFY_DB_URL=postgres://… npx tsx scripts/smoke.ts
  */
-// If environment database is readonly, isolate with temporary database for smoke testing
-if (process.env.NETLIFY_DB_URL && process.env.NETLIFY_DB_URL.includes("readonly")) {
+// This test clears and replaces data, so it uses a throwaway in-memory database
+// unless a real one is asked for explicitly with NETLIFY_DB_DRIVER=server.
+if (process.env.NETLIFY_DB_DRIVER !== "server") {
   for (const key of Object.keys(process.env)) {
-    if (/^(SQL_|NETLIFY_DB|NETLIFY_DATABASE|DATABASE_URL$|NEON_DATABASE_URL$|POSTGRES_URL)/.test(key)) delete process.env[key];
+    if (/^(SQL_|NETLIFY|DATABASE_URL$|NEON_DATABASE_URL$|POSTGRES_URL)/.test(key)) delete process.env[key];
   }
 }
+// The published starter passwords are refused, so the owner account is
+// activated the way a real deployment does it.
+const BOOTSTRAP_PASSWORD = "Smoke-Bootstrap-2026!";
+process.env.ERITREAVISIT_BOOTSTRAP_PASSWORD = BOOTSTRAP_PASSWORD;
 
-import { handleApi, SESSION_COOKIE, type ApiRequest } from "../server/api.ts";
+import { getDb } from "../db/index.ts";
+import { records } from "../db/schema.ts";
+import { handleApi, parseCookies, SESSION_COOKIE, type ApiRequest } from "../server/api.ts";
 
 let passed = 0;
 let failed = 0;
@@ -55,15 +62,38 @@ async function main() {
   check("health reports a connected database", health.body?.database?.connected === true, health.body);
 
   console.log("\nSign-in");
-  const admin = await signIn("admin", "Admin@2026!");
+  const admin = await signIn("admin", BOOTSTRAP_PASSWORD);
   check("admin can sign in", Object.keys(admin).length === 1);
   const badLogin = await call("POST", "auth/login", { username: "admin", password: "wrong" });
   check("a wrong password is refused", badLogin.status === 401);
 
-  // Seeded accounts must change their password; do it so the rest is realistic.
-  await call("POST", "auth/change-password", { currentPassword: "Admin@2026!", newPassword: "Str0ngPass!2026" }, admin);
-  const agent = await signIn("agent1", "Agent1@2026!");
-  await call("POST", "auth/change-password", { currentPassword: "Agent1@2026!", newPassword: "AgentPass!2026" }, agent);
+  const starter = await call("POST", "auth/login", { username: "admin", password: "Admin@2026!" });
+  check("a published starter password is refused", starter.status === 401);
+  const tooEarly = await call("GET", "bootstrap", undefined, admin);
+  check("nothing opens until the temporary password is changed", tooEarly.status === 403);
+
+  // New accounts must change their password; do it so the rest is realistic.
+  await call("POST", "auth/change-password", { newPassword: "Str0ngPass!2026" }, admin);
+  const newAgent = { username: "agent1", fullName: "Sales Agent 1", email: "agent1@example.com", role: "AGENT", password: "Issued-Pass-1" };
+  await call("POST", "accounts", newAgent, admin);
+  const agent = await signIn("agent1", "Issued-Pass-1");
+  await call("POST", "auth/change-password", { newPassword: "AgentPass!2026" }, agent);
+
+  console.log("\nStaff accounts and cookies");
+  const accounts = (await call("GET", "accounts", undefined, admin)).body.rows;
+  const idOf = (name: string) => accounts.find((r: any) => r.username === name).id;
+  check("a username in use is refused clearly", (await call("POST", "accounts", newAgent, admin)).status === 409);
+  const sameEmail = await call("POST", "accounts", { ...newAgent, username: "agent9", email: "AGENT1@example.com" }, admin);
+  check("an email in use is refused clearly", sameEmail.status === 409, sameEmail.body);
+  check("an account can be saved with its own email",
+    (await call("PATCH", `accounts/${idOf("agent1")}`, { email: newAgent.email }, admin)).status === 200);
+  check("an empty account change is refused clearly", (await call("PATCH", `accounts/${idOf("agent1")}`, {}, admin)).status === 400);
+  check("an administrator cannot deactivate themselves",
+    (await call("PATCH", `accounts/${idOf("admin")}`, { active: false }, admin)).status === 400);
+  check("an administrator cannot give up their own role",
+    (await call("PATCH", `accounts/${idOf("admin")}`, { role: "AGENT" }, admin)).status === 400);
+  const cookies = parseCookies("promo=100%; session=a%20b");
+  check("a malformed cookie does not break the others", cookies.promo === "100%" && cookies.session === "a b", cookies);
 
   console.log("\nSaving a record — the path that used to return 500");
   const created = await call(
@@ -159,6 +189,14 @@ async function main() {
   check("a backup is produced", backup.body.format === "eritreavisit-backup", backup.body?.format);
   check("it contains the records", backup.body.recordCount >= 121, backup.body.recordCount);
   check("it never contains password hashes", !JSON.stringify(backup.body).includes("passwordHash"));
+  // Kept outside the ordinary collections: the first is left out of backups on
+  // purpose, the second is in them. Neither may be lost by a restore.
+  const db = await getDb();
+  await db.insert(records).values([
+    { id: "pm-smoke", collection: "privateAccountMessages", data: { id: "pm-smoke" } },
+    { id: "club", collection: "airClubLedger", data: { id: "club", state: { flightMiles: 7 } } },
+  ]).onConflictDoNothing();
+  const fullBackup = await call("GET", "admin/backup", undefined, admin);
   const agentBackup = await call("GET", "admin/backup", undefined, agent);
   check("a non-administrator cannot back up", agentBackup.status === 403);
 
@@ -180,8 +218,17 @@ async function main() {
   const afterRestore = await call("GET", "records/vehicles", undefined, admin);
   check("the cleared vehicles are back", afterRestore.body.rows.length === 120, afterRestore.body.rows.length);
 
-  const replaced = await call("POST", "admin/restore", { collections: backup.body.collections, mode: "replace" }, admin);
+  await call("POST", "records/tourists/sync", { upserts: [{ id: "after-backup", fullName: "Added later" }], deletes: [] }, admin);
+  const replaced = await call("POST", "admin/restore", { collections: fullBackup.body.collections, mode: "replace" }, admin);
   check("a replace restore works too", replaced.status === 200, replaced.body);
+  const stored = await db.select().from(records);
+  const has = (id: string) => stored.some((r: any) => r.id === id);
+  check("replace removes what was added since the backup", !has("after-backup") && has("tour-smoke-1"));
+  check("replace keeps private staff messages", has("pm-smoke"));
+  check("replace keeps the Air Travel Club ledger", stored.find((r: any) => r.id === "club")?.data?.state?.flightMiles === 7);
+  const emptyRestore = await call("POST", "admin/restore", { collections: {}, mode: "replace" }, admin);
+  check("an empty backup is refused", emptyRestore.status === 400, emptyRestore.body);
+  check("and it deletes nothing", (await db.select().from(records)).length === stored.length);
 
   console.log("\nPublic website feed");
   const pub = await call("GET", "public/packages");

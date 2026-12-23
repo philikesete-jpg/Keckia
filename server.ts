@@ -1,7 +1,7 @@
 import express from "express";
 import path from "path";
 import { createServer as createViteServer } from "vite";
-import { handleApi, type ApiRequest } from "./server/api.ts";
+import { handleApi, parseCookies, type ApiRequest } from "./server/api.ts";
 
 const app = express();
 const PORT = 3000;
@@ -14,12 +14,7 @@ app.use("/api", async (req, res) => {
   const url = new URL(req.originalUrl || req.url, `http://${req.headers.host || "localhost"}`);
   const pathPart = url.pathname.replace(/^\/api\/?/, "");
 
-  const cookies: Record<string, string> = {};
-  const cookieHeader = req.headers.cookie || "";
-  for (const part of cookieHeader.split(";")) {
-    const [name, ...value] = part.trim().split("=");
-    if (name) cookies[name] = decodeURIComponent(value.join("="));
-  }
+  const cookies = parseCookies(req.headers.cookie);
 
   const apiRequest: ApiRequest = {
     method: req.method,
